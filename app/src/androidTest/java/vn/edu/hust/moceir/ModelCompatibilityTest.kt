@@ -16,6 +16,7 @@ import org.junit.runner.RunWith
 import vn.edu.hust.moceir.image.ImageExporter
 import vn.edu.hust.moceir.image.PatchGrid
 import vn.edu.hust.moceir.model.ModelManager
+import vn.edu.hust.moceir.model.ExecutionTarget
 import vn.edu.hust.moceir.model.SessionPhase
 
 /** Real Android LiteRT CPU regression tests. */
@@ -43,6 +44,40 @@ class ModelCompatibilityTest {
             val copied = File(context.filesDir, "models/$name").inputStream().use { sha256(it) }
             assertEquals("Copied model must be byte-identical", packaged, copied)
             assertEquals(SessionPhase.READY, manager.status.value.phase)
+        }
+    }
+
+    @Test
+    fun gpuSessionCanRunAndCloseRepeatedly() = runBlocking<Unit> {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val source = android.graphics.ImageDecoder.createSource(
+            instrumentation.context.assets,
+            "restoration-input.jpg",
+        )
+        val photo = android.graphics.ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+            decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        val patch = Bitmap.createScaledBitmap(photo, 256, 256, true)
+        try {
+            repeat(3) { iteration ->
+                ModelManager(context).use { manager ->
+                    manager.setExecutionTarget(ExecutionTarget.GPU)
+                    val result = manager.restore(patch)
+                    try {
+                        assertEquals("iteration $iteration", 256, result.bitmap.width)
+                        assertEquals("iteration $iteration", 256, result.bitmap.height)
+                        assertEquals(SessionPhase.READY, manager.status.value.phase)
+                        Log.i("MoceIR", "GPU lifecycle iteration $iteration completed on " +
+                            result.benchmark.runtime.backend)
+                    } finally {
+                        result.bitmap.recycle()
+                    }
+                }
+            }
+        } finally {
+            if (patch !== photo) patch.recycle()
+            photo.recycle()
         }
     }
 

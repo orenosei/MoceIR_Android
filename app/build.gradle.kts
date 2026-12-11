@@ -85,8 +85,8 @@ kotlin {
 }
 
 dependencies {
-    litertNativeAar("com.google.ai.edge.litert:litert:2.4.1@aar")
-    litertGpuAar("com.google.ai.edge.litert:litert-gpu:2.4.1@aar")
+    litertNativeAar("com.google.ai.edge.litert:litert:2.4.2@aar")
+    litertGpuAar("com.google.ai.edge.litert:litert-gpu:2.4.2@aar")
     implementation(platform("androidx.compose:compose-bom:2025.04.01"))
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.ui:ui")

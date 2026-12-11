@@ -102,9 +102,9 @@ void Report(TfLiteOpaqueContext* context, const char* message) {
     TfLiteOpaqueContextReportError(context, "%s", message);
 }
 
-LiteRtStatus AddStderrRuntimeErrorReporter(LiteRtOptions options) {
+LiteRtStatus AddBufferedRuntimeErrorReporter(LiteRtOptions options) {
     // The pinned LiteRT AAR does not export its runtime-options builder API.
-    constexpr char payloadText[] = "error_reporter_mode = 1\n";
+    constexpr char payloadText[] = "error_reporter_mode = 2\n";
     char* payload = static_cast<char*>(std::malloc(sizeof(payloadText)));
     if (payload == nullptr) {
         return kLiteRtStatusErrorMemoryAllocationFailure;
@@ -512,28 +512,6 @@ TfLiteOperator* DftOperator(size_t index) {
                : nullptr;
 }
 
-const char* DftOperatorName(size_t index) {
-    static const char* names[] = {
-        "ONNX_MOCEIR_DFT_A4_I0_O0",
-        "ONNX_MOCEIR_DFT_A4_I1_O0",
-        "ONNX_MOCEIR_DFT_A5_I0_O1",
-        "ONNX_MOCEIR_DFT_A5_I1_O1",
-    };
-    return index < sizeof(names) / sizeof(names[0]) ? names[index] : nullptr;
-}
-
-const TfLiteOperator* ResolveDftOperator(void*, const char* name, int version) {
-    if (name == nullptr || version != 1) {
-        return nullptr;
-    }
-    for (size_t index = 0; index < 4; ++index) {
-        if (std::strcmp(name, DftOperatorName(index)) == 0) {
-            return DftOperator(index);
-        }
-    }
-    return nullptr;
-}
-
 bool RegisterDftOperators(TfLiteInterpreterOptions* options) {
     for (size_t index = 0; index < 4; ++index) {
         TfLiteOperator* registration = DftOperator(index);
@@ -656,21 +634,40 @@ LiteRtStatus CreateCompiledModelForAccelerators(
     if (status != kLiteRtStatusOk) {
         return status;
     }
-    *failedStage = "LiteRtSetOpResolverOption";
-    status = LiteRtSetOpResolverOption(session->options, nullptr,
-                                       ResolveDftOperator, nullptr);
-    if (status != kLiteRtStatusOk) {
-        return status;
-    }
+    // The shipped model contains only builtin ops. A custom resolver callback
+    // replaces builtin resolution in this LiteRT version.
     *failedStage = "attach runtime error reporter";
-    status = AddStderrRuntimeErrorReporter(session->options);
+    status = AddBufferedRuntimeErrorReporter(session->options);
     if (status != kLiteRtStatusOk) {
         return status;
     }
     *failedStage = "LiteRtCreateCompiledModel";
-    return LiteRtCreateCompiledModel(session->environment,
-                                     session->compiledModelSource,
-                                     session->options, &session->compiledModel);
+    status = LiteRtCreateCompiledModel(session->environment,
+                                       session->compiledModelSource,
+                                       session->options, &session->compiledModel);
+    if (status == kLiteRtStatusOk && session->compiledModel != nullptr) {
+        char* errors = nullptr;
+        const LiteRtStatus errorStatus =
+                LiteRtCompiledModelGetErrorMessages(session->compiledModel,
+                                                     &errors);
+        if (errorStatus == kLiteRtStatusOk && errors != nullptr) {
+            constexpr size_t kLogChunkBytes = 2800;
+            const size_t length = std::strlen(errors);
+            const size_t chunkCount =
+                    (length + kLogChunkBytes - 1) / kLogChunkBytes;
+            for (size_t index = 0; index < chunkCount; ++index) {
+                const size_t offset = index * kLogChunkBytes;
+                const size_t chunkSize =
+                        std::min(kLogChunkBytes, length - offset);
+                __android_log_print(
+                        ANDROID_LOG_WARN, kLogTag,
+                        "GPU_DELEGATE_DIAGNOSTIC [%zu/%zu]: %.*s", index + 1,
+                        chunkCount, static_cast<int>(chunkSize), errors + offset);
+            }
+        }
+        std::free(errors);
+    }
+    return status;
 }
 
 LiteRtStatus CreateTensorBuffers(Session* session, std::string* failedStage) {
@@ -713,12 +710,9 @@ LiteRtStatus CreateTensorBuffers(Session* session, std::string* failedStage) {
                 session->environment, &outputType, outputRequirements,
                 &session->outputBuffer);
     }
-    if (outputRequirements != nullptr) {
-        LiteRtDestroyTensorBufferRequirements(outputRequirements);
-    }
-    if (inputRequirements != nullptr) {
-        LiteRtDestroyTensorBufferRequirements(inputRequirements);
-    }
+    // LiteRtGetCompiledModel{Input,Output}BufferRequirements returns borrowed
+    // handles owned by compiledModel. They remain valid until that model is
+    // destroyed and must not be passed to LiteRtDestroyTensorBufferRequirements.
     if (status == kLiteRtStatusOk) {
         failedStage->clear();
     }
@@ -805,8 +799,19 @@ bool InitializeCpuInterpreter(Session* session, const char* modelPath,
 }
 
 void ReadGpuDelegation(Session* session) {
+    bool fullyOnNonCpu = false;
+    LiteRtStatus status = LiteRtCompiledModelIsNonCpuFullyAccelerated(
+            session->compiledModel, &fullyOnNonCpu);
+    if (status != kLiteRtStatusOk) {
+        session->backend = "LiteRT GPU/CPU (chưa xác minh)";
+        AppendWarning(&session->warning,
+                      "Không xác minh được chế độ GPU-only: " +
+                              LiteRtStatusMessage(status) + ".");
+        return;
+    }
+
     LiteRtDelegationMetricsConst metrics = nullptr;
-    LiteRtStatus status = LiteRtCompiledModelGetDelegationMetrics(
+    status = LiteRtCompiledModelGetDelegationMetrics(
             session->compiledModel, &metrics);
     int totalNodes = 0;
     if (status == kLiteRtStatusOk) {
@@ -861,10 +866,16 @@ void ReadGpuDelegation(Session* session) {
                            " toán tử trên GPU)";
         AppendWarning(
                 &session->warning,
-                "Các toán tử chưa delegate, gồm custom DFT, chạy trên CPU.");
-    } else {
+                "Các toán tử chưa delegate tiếp tục chạy trên CPU.");
+    } else if (fullyOnNonCpu) {
         session->backend = "LiteRT GPU (" + std::to_string(gpuNodes) + "/" +
                            std::to_string(totalNodes) + " toán tử)";
+    } else {
+        session->backend = "LiteRT GPU/CPU (" + std::to_string(gpuNodes) +
+                           "/" + std::to_string(totalNodes) +
+                           " toán tử GPU; chưa xác nhận GPU-only)";
+        AppendWarning(&session->warning,
+                      "LiteRT chưa xác nhận model chạy hoàn toàn trên GPU.");
     }
 }
 

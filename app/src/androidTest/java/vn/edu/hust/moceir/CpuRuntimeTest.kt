@@ -77,11 +77,34 @@ class CpuRuntimeTest {
                         "Unexpected reported backend: $backend",
                         backend == "LiteRT CPU" || backend.startsWith("LiteRT GPU"),
                     )
+                    assertFalse(
+                        "CompiledModel creation must not fail during builtin op resolution",
+                        result.benchmark.runtime.warning?.contains("LiteRtCreateCompiledModel") == true,
+                    )
                     if (backend == "LiteRT CPU") {
                         assertTrue(
                             "CPU fallback must explain why GPU was not used",
                             !result.benchmark.runtime.warning.isNullOrBlank(),
                         )
+                    }
+                    if (backend.startsWith("LiteRT GPU/CPU (")) {
+                        assertTrue(
+                            "An unverified GPU-only runtime must explain its status",
+                            !result.benchmark.runtime.warning.isNullOrBlank(),
+                        )
+                    }
+                    if (backend.startsWith("LiteRT GPU + CPU (")) {
+                        val counts = Regex("LiteRT GPU \\+ CPU \\((\\d+)/(\\d+)").find(backend)
+                        assertTrue("Hybrid GPU status must include delegation counts", counts != null)
+                        assertTrue(
+                            "Hybrid GPU status must report fewer delegated nodes than the graph",
+                            counts!!.groupValues[1].toInt() < counts.groupValues[2].toInt(),
+                        )
+                    }
+                    if (backend.startsWith("LiteRT GPU (")) {
+                        val counts = Regex("LiteRT GPU \\((\\d+)/(\\d+)").find(backend)
+                        assertTrue("GPU-only status must include delegation counts", counts != null)
+                        assertEquals(counts!!.groupValues[2], counts.groupValues[1])
                     }
                     assertEquals(256, result.bitmap.width)
                     assertEquals(256, result.bitmap.height)

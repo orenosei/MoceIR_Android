@@ -1,6 +1,6 @@
 # MoCE-IR-S AIO5 trên Android
 
-Ứng dụng Kotlin và Jetpack Compose phục hồi ảnh ngoại tuyến bằng **LiteRT 2.4.1 native**. CPU chạy qua LiteRT Interpreter với custom DFT; khi chọn GPU, runtime thử CompiledModel với accelerator OpenCL/OpenGL và fallback sang CPU Interpreter nếu tạo model GPU thất bại. Bảng trạng thái báo backend thực tế cùng số toán tử được delegate; custom DFT chạy CPU. Trên Galaxy SM-G780G (Android 13), GPU CompiledModel lỗi khi khởi tạo nên app fallback CPU; GPU chưa được xác nhận hoạt động trên thiết bị này. Repository chỉ giữ model TFLite và runtime LiteRT; không bao gồm runtime tham chiếu hay công cụ chuyển đổi model.
+Ứng dụng Kotlin và Jetpack Compose phục hồi ảnh ngoại tuyến bằng **LiteRT 2.4.2 native**. Khi chọn GPU, runtime tạo CompiledModel với accelerator OpenCL/OpenGL; nếu không khởi tạo được, ứng dụng báo nguyên nhân rồi fallback sang CPU Interpreter. Model hiện tại dùng opcode builtin; CompiledModel giữ resolver mặc định của LiteRT. Trên Galaxy SM-G780G (Android 13), GPU khởi tạo thành công và delegate 134/6184 toán tử; các toán tử còn lại chạy trên CPU. Repository chỉ giữ model TFLite và runtime LiteRT; không bao gồm runtime tham chiếu hay công cụ chuyển đổi model.
 
 ## Xây dựng ứng dụng
 
@@ -23,8 +23,8 @@ Trên Windows, dùng `gradlew.bat`. Bản gỡ lỗi nằm tại `app/build/outp
 | Gradle / Android Gradle Plugin | 8.14.3 / 8.9.2 |
 | Kotlin / trình biên dịch Compose | 2.2.20 |
 | Compose BOM | 2025.04.01 |
-| LiteRT Android (native) | 2.4.1 |
-| LiteRT GPU accelerator | 2.4.1 (OpenCL/OpenGL) |
+| LiteRT Android (native) | 2.4.2 |
+| LiteRT GPU accelerator | 2.4.2 (OpenCL/OpenGL) |
 | compileSdk / targetSdk / minSdk | 35 / 35 / 29 (Android 10 trở lên) |
 | Mục tiêu Java/Kotlin | 17 |
 | ABI | arm64-v8a, x86_64 |
@@ -50,7 +50,7 @@ app/src/main/assets/models/
 └── moce_ir_s_aio5_litert_float32.tflite  # mô hình ứng dụng đang dùng
 ```
 
-Đầu vào `input` và đầu ra `output`: **Float32 `[1,3,256,256]`**, RGB theo NCHW. JNI chuyển trực tiếp bộ đệm NCHW vào mô hình và trả đầu ra NCHW. Mô hình LiteRT có kích thước 48.667.808 byte, gồm bốn mã toán tử DFT tùy chỉnh được đăng ký trong phần thực thi native. Mã SHA-256:
+Đầu vào `input` và đầu ra `output`: **Float32 `[1,3,256,256]`**, RGB theo NCHW. JNI chuyển trực tiếp bộ đệm NCHW vào mô hình và trả đầu ra NCHW. Mô hình LiteRT có kích thước 48.667.808 byte; operator-code table có 24 entry và không chứa `custom_code` DFT. CPU Interpreter vẫn đăng ký các custom DFT để tương thích với model dùng các opcode đó. Mã SHA-256:
 
 ```text
 8e88d6488e129c5d508873ff0aa7e3207412132f79519d2b85bdd88b78604974  moce_ir_s_aio5_litert_float32.tflite
@@ -95,8 +95,8 @@ Chạy trên điện thoại đã bật gỡ lỗi USB hoặc thiết bị Andro
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-`ModelCompatibilityTest` riêng thực hiện suy luận trên 108 patch, ngoài các lượt CPU/GPU của `CpuRuntimeTest`. Trên SM-G780G Android 13, test yêu cầu GPU đã fallback sang CPU và chạy thành công một patch 256×256; inference đo được khoảng 18,8 giây. Vì vậy toàn bộ suite có thể mất nhiều thời gian khi GPU fallback về CPU. Chạy các test theo lớp/phương thức trước; chỉ chạy toàn bộ suite khi có đủ thời gian và thiết bị tản nhiệt tốt. Báo cáo nằm tại `app/build/reports/androidTests/connected/debug/index.html`. Có thể cần cài lại APK gỡ lỗi sau khi Gradle dọn dữ liệu kiểm thử. Nguồn ảnh mẫu nằm trong `app/src/androidTest/assets/SOURCE.md`.
+`ModelCompatibilityTest` đã qua 4/4 test, `CpuRuntimeTest` qua 2/2 và toàn bộ suite qua 14/14 test (0 lỗi, 0 bỏ qua) trên SM-G780G Android 13. Test `gpuSessionCanRunAndCloseRepeatedly` tạo session, suy luận rồi đóng ba lần liên tiếp mà không abort. Nguyên nhân abort cũ là hủy nhầm `LiteRtTensorBufferRequirements`: API trả về handle do `CompiledModel` sở hữu, chỉ hợp lệ theo vòng đời model. Đã bỏ thao tác hủy đó. Ảnh 403×317 qua ở cả hai chế độ overlap; 1920×1080 qua với 40/60 patch. Đây là test LiteRT CPU: ảnh 1920×1080 mất khoảng 644 giây khi overlap tắt và 1056 giây khi bật. GPU 256×256 dùng OpenGL, delegate 134/6184 node; một patch mất khoảng 10,9–14,3 giây inference trong các vòng đo. Toàn suite mất 34m13s theo báo cáo tại `app/build/reports/androidTests/connected/debug/index.html`. Build đã biên dịch và đóng gói cả `arm64-v8a` lẫn `x86_64`; runtime được kiểm tra trên SM-G780G arm64. Có thể cần cài lại APK gỡ lỗi sau khi Gradle dọn dữ liệu kiểm thử. Nguồn ảnh mẫu nằm trong `app/src/androidTest/assets/SOURCE.md`.
 
 ## Giới hạn
 
-GPU tùy thuộc thiết bị và driver; model có thể chỉ delegate một phần hoặc không delegate được toán tử nào. Trên SM-G780G Android 13, GPU CompiledModel trả `kLiteRtStatusErrorRuntimeFailure` tại `LiteRtCreateCompiledModel`; error reporter ghi không tìm thấy builtin `TRANSPOSE` version 6. Yêu cầu đồng thời GPU và CPU không khắc phục được lỗi resolver này. Test inference một patch đã chạy thành công bằng LiteRT CPU sau fallback; GPU chưa hoạt động. Chưa chạy bài ảnh 1920×1080 hoặc kiểm chứng chất lượng đầu ra toàn model độc lập. Chồng lấn làm tăng thời gian xử lý và chỉ giúp giảm đường nối; kết quả không được đảm bảo giống xử lý toàn ảnh. Ảnh rất lớn có thể làm cạn bộ nhớ; ứng dụng không tự giảm độ phân giải. PNG lưu pixel sRGB 8-bit, không sao chép EXIF/GPS/HDR. ViewModel giữ trạng thái khi xoay màn hình; nếu Android hủy tiến trình, cần chọn lại ảnh. Chưa có dịch vụ chạy nền hoặc cơ chế lưu tiến độ để tiếp tục, vì vậy cần giữ ứng dụng mở trong khi xử lý.
+GPU tùy thuộc thiết bị và driver; model hiện chưa chạy hoàn toàn trên GPU. Log trên SM-G780G cho biết GPU delegate từ chối `ADD` trên tensor Float32 rank 6 do giới hạn số chiều; FlatBuffer có 40 node `ADD` rank 6 với 12 shape khác nhau, tập trung trong các khối `FFTAttention`. GPU nhận 134/6184 node và tạo 3 partition; thiết bị không hỗ trợ OpenCL nên LiteRT dùng OpenGL. Bảng opcode có 24 entry và không có custom DFT hoặc `GATHER_ND`; DFT đã được hạ thành builtin. Chi tiết node count và shape có trong [`docs/litert-gpu-sm-g780g.md`](docs/litert-gpu-sm-g780g.md). Backend chỉ được gọi là GPU-only khi LiteRT xác nhận chạy hoàn toàn trên accelerator ngoài CPU. Toàn suite kiểm thử đã qua, nhưng chưa sửa graph hoặc kiểm tra parity CPU/GPU; vì vậy chưa chạy benchmark nghiệm thu GPU-only trên ảnh lớn. Chồng lấn làm tăng thời gian xử lý và chỉ giúp giảm đường nối; kết quả không được đảm bảo giống xử lý toàn ảnh. Ảnh rất lớn có thể làm cạn bộ nhớ; ứng dụng không tự giảm độ phân giải. PNG lưu pixel sRGB 8-bit, không sao chép EXIF/GPS/HDR. ViewModel giữ trạng thái khi xoay màn hình; nếu Android hủy tiến trình, cần chọn lại ảnh. Chưa có dịch vụ chạy nền hoặc cơ chế lưu tiến độ để tiếp tục, vì vậy cần giữ ứng dụng mở trong khi xử lý.
