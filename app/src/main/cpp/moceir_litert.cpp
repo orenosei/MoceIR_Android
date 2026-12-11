@@ -65,7 +65,6 @@ struct Session {
     LiteRtTensorBuffer inputBuffer = nullptr;
     LiteRtTensorBuffer outputBuffer = nullptr;
     void* gpuPlugin = nullptr;
-    std::vector<float> interpreterInput;
     std::string backend;
     std::string warning;
 
@@ -630,10 +629,8 @@ LiteRtStatus GetModelTensorType(LiteRtModel model, bool input,
     return LiteRtGetRankedTensorType(tensor, type);
 }
 
-bool HasExpectedImageShape(const LiteRtRankedTensorType& type, bool input) {
-    const int32_t inputShape[] = {1, kImageHeight, kImageWidth, kChannels};
-    const int32_t outputShape[] = {1, kChannels, kImageHeight, kImageWidth};
-    const int32_t* expected = input ? inputShape : outputShape;
+bool HasExpectedImageShape(const LiteRtRankedTensorType& type) {
+    const int32_t expected[] = {1, kChannels, kImageHeight, kImageWidth};
     if (type.element_type != kLiteRtElementTypeFloat32 ||
         type.layout.rank != 4) {
         return false;
@@ -683,15 +680,14 @@ LiteRtStatus CreateTensorBuffers(Session* session, std::string* failedStage) {
     *failedStage = "GetModelTensorType(input)";
     LiteRtStatus status =
             GetModelTensorType(session->compiledModelSource, true, &inputType);
-    if (status != kLiteRtStatusOk || !HasExpectedImageShape(inputType, true)) {
+    if (status != kLiteRtStatusOk || !HasExpectedImageShape(inputType)) {
         return status == kLiteRtStatusOk ? kLiteRtStatusErrorInvalidArgument
                                          : status;
     }
     *failedStage = "GetModelTensorType(output)";
     status = GetModelTensorType(session->compiledModelSource, false,
                                 &outputType);
-    if (status != kLiteRtStatusOk ||
-        !HasExpectedImageShape(outputType, false)) {
+    if (status != kLiteRtStatusOk || !HasExpectedImageShape(outputType)) {
         return status == kLiteRtStatusOk ? kLiteRtStatusErrorInvalidArgument
                                          : status;
     }
@@ -730,11 +726,8 @@ LiteRtStatus CreateTensorBuffers(Session* session, std::string* failedStage) {
     return status;
 }
 
-bool HasExpectedInterpreterTensorShape(const TfLiteTensor* tensor,
-                                       bool input) {
-    const int32_t inputShape[] = {1, kImageHeight, kImageWidth, kChannels};
-    const int32_t outputShape[] = {1, kChannels, kImageHeight, kImageWidth};
-    const int32_t* expected = input ? inputShape : outputShape;
+bool HasExpectedInterpreterTensorShape(const TfLiteTensor* tensor) {
+    const int32_t expected[] = {1, kChannels, kImageHeight, kImageWidth};
     if (tensor == nullptr || TfLiteTensorType(tensor) != kTfLiteFloat32 ||
         TfLiteTensorNumDims(tensor) != 4) {
         return false;
@@ -746,6 +739,22 @@ bool HasExpectedInterpreterTensorShape(const TfLiteTensor* tensor,
     }
     return TfLiteTensorByteSize(tensor) ==
            kImageElementCount * sizeof(float);
+}
+
+std::string DescribeTensor(const TfLiteTensor* tensor) {
+    if (tensor == nullptr) {
+        return "null";
+    }
+    std::string description = TfLiteTypeGetName(TfLiteTensorType(tensor));
+    description += " [";
+    for (int axis = 0; axis < TfLiteTensorNumDims(tensor); ++axis) {
+        if (axis > 0) {
+            description += ", ";
+        }
+        description += std::to_string(TfLiteTensorDim(tensor, axis));
+    }
+    description += "]";
+    return description;
 }
 
 bool InitializeCpuInterpreter(Session* session, const char* modelPath,
@@ -781,18 +790,15 @@ bool InitializeCpuInterpreter(Session* session, const char* modelPath,
         *error = "Model LiteRT phải có đúng một input và một output.";
         return false;
     }
-    if (!HasExpectedInterpreterTensorShape(
-                TfLiteInterpreterGetInputTensor(session->interpreter, 0), true) ||
-        !HasExpectedInterpreterTensorShape(
-                TfLiteInterpreterGetOutputTensor(session->interpreter, 0),
-                false)) {
-        *error = "Shape hoặc kiểu tensor model LiteRT không khớp với RGB 256x256.";
-        return false;
-    }
-    try {
-        session->interpreterInput.resize(kImageElementCount);
-    } catch (const std::bad_alloc&) {
-        *error = "Không đủ bộ nhớ cho input LiteRT CPU.";
+    const TfLiteTensor* inputTensor =
+            TfLiteInterpreterGetInputTensor(session->interpreter, 0);
+    const TfLiteTensor* outputTensor =
+            TfLiteInterpreterGetOutputTensor(session->interpreter, 0);
+    if (!HasExpectedInterpreterTensorShape(inputTensor) ||
+        !HasExpectedInterpreterTensorShape(outputTensor)) {
+        *error = "Tensor model LiteRT không khớp RGB 256x256; input=" +
+                 DescribeTensor(inputTensor) + ", output=" +
+                 DescribeTensor(outputTensor) + ".";
         return false;
     }
     session->backend = "LiteRT CPU";
@@ -1043,30 +1049,14 @@ Java_vn_edu_hust_moceir_model_LiteRtNative_nativeRun(
                 TfLiteInterpreterGetInputTensor(session->interpreter, 0);
         const TfLiteTensor* outputTensor =
                 TfLiteInterpreterGetOutputTensor(session->interpreter, 0);
-        if (!HasExpectedInterpreterTensorShape(inputTensor, true) ||
-            !HasExpectedInterpreterTensorShape(outputTensor, false)) {
+        if (!HasExpectedInterpreterTensorShape(inputTensor) ||
+            !HasExpectedInterpreterTensorShape(outputTensor)) {
             ThrowJavaException(env, "Shape hoặc kiểu tensor LiteRT CPU không hợp lệ.");
             return;
         }
-        for (int y = 0; y < kImageHeight; ++y) {
-            for (int x = 0; x < kImageWidth; ++x) {
-                for (int c = 0; c < kChannels; ++c) {
-                    const size_t planarIndex =
-                            static_cast<size_t>(c) * kImageWidth *
-                                    kImageHeight +
-                            static_cast<size_t>(y) * kImageWidth + x;
-                    const size_t nhwcIndex =
-                            (static_cast<size_t>(y) * kImageWidth + x) *
-                                    kChannels +
-                            c;
-                    session->interpreterInput[nhwcIndex] =
-                            inputData[planarIndex];
-                }
-            }
-        }
         const size_t tensorBytes = kImageElementCount * sizeof(float);
         if (TfLiteTensorCopyFromBuffer(inputTensor,
-                                       session->interpreterInput.data(),
+                                       inputData,
                                        tensorBytes) != kTfLiteOk) {
             ThrowJavaException(env, "Không ghi được input LiteRT CPU.");
             return;
@@ -1077,7 +1067,7 @@ Java_vn_edu_hust_moceir_model_LiteRtNative_nativeRun(
         }
         outputTensor =
                 TfLiteInterpreterGetOutputTensor(session->interpreter, 0);
-        if (!HasExpectedInterpreterTensorShape(outputTensor, false)) {
+        if (!HasExpectedInterpreterTensorShape(outputTensor)) {
             ThrowJavaException(env, "Shape hoặc kiểu output LiteRT CPU không hợp lệ.");
             return;
         }
@@ -1104,19 +1094,7 @@ Java_vn_edu_hust_moceir_model_LiteRtNative_nativeRun(
         return;
     }
 
-    auto* nhwcInput = static_cast<float*>(inputMemory);
-    for (int y = 0; y < kImageHeight; ++y) {
-        for (int x = 0; x < kImageWidth; ++x) {
-            for (int c = 0; c < kChannels; ++c) {
-                const size_t planarIndex =
-                    static_cast<size_t>(c) * kImageWidth * kImageHeight +
-                    static_cast<size_t>(y) * kImageWidth + x;
-                const size_t nhwcIndex =
-                    (static_cast<size_t>(y) * kImageWidth + x) * kChannels + c;
-                nhwcInput[nhwcIndex] = inputData[planarIndex];
-            }
-        }
-    }
+    std::memcpy(inputMemory, inputData, kImageElementCount * sizeof(float));
     status = LiteRtUnlockTensorBuffer(session->inputBuffer);
     if (status != kLiteRtStatusOk) {
         ThrowJavaException(env, "Không đồng bộ được input LiteRT: " +

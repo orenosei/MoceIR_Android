@@ -55,10 +55,10 @@ tools/rollback_models/
 └── moce_ir_s_aio5.onnx.data
 ```
 
-Đầu vào `input`: **Float32 `[1,256,256,3]`**, RGB theo NHWC. Đầu ra `output`: **Float32 `[1,3,256,256]`**, RGB theo NCHW. JNI chuyển bộ đệm NCHW sang bố cục đầu vào của mô hình và trả đầu ra về NCHW. Mô hình LiteRT có kích thước 48.642.096 byte, gồm bốn mã toán tử DFT tùy chỉnh được đăng ký trong phần thực thi native. Mã SHA-256:
+Đầu vào `input` và đầu ra `output`: **Float32 `[1,3,256,256]`**, RGB theo NCHW. JNI chuyển trực tiếp bộ đệm NCHW vào mô hình và trả đầu ra NCHW. Mô hình LiteRT có kích thước 48.667.808 byte, gồm bốn mã toán tử DFT tùy chỉnh được đăng ký trong phần thực thi native. Mã SHA-256:
 
 ```text
-1d8a5264b3319d6ad9b8af2d9d840ecb7db6de87746fa52bc658755f48f41d12  moce_ir_s_aio5_litert_float32.tflite
+8e88d6488e129c5d508873ff0aa7e3207412132f79519d2b85bdd88b78604974  moce_ir_s_aio5_litert_float32.tflite
 904ee9be25afb34a75dd9ede1842d4199ed66392bda9643d872eb875024e8656  moce_ir_s_aio5.onnx
 eed244136870c0078d09dd9db31536b3991667f88958d7095b57c17d3a758536  moce_ir_s_aio5.onnx.data
 ```
@@ -68,7 +68,7 @@ eed244136870c0078d09dd9db31536b3991667f88958d7095b57c17d3a758536  moce_ir_s_aio5
 ## Quy trình xử lý và đo hiệu năng
 
 - Giải mã ảnh đầy đủ bằng ImageDecoder, áp dụng hướng ảnh, dùng bitmap phần mềm và không gian màu sRGB.
-- Cắt ô theo tọa độ ảnh gốc, chuẩn hóa RGB về `[0,1]` và sắp xếp thành NCHW. Nếu ô thiếu pixel ở cạnh phải hoặc cạnh dưới, lặp lại hàng/cột cuối để đệm; không đổi kích thước ảnh đầu vào mô hình.
+- Cắt ô theo tọa độ ảnh gốc, chuẩn hóa RGB về `[0,1]` và sắp xếp thành NCHW. Nếu ô thiếu pixel ở cạnh phải hoặc cạnh dưới, phản chiếu nội dung quanh mép để đệm; không đổi kích thước ảnh đầu vào mô hình.
 - Một luồng công việc xử lý tuần tự. Phiên LiteRT CPU/GPU được tái sử dụng giữa các ảnh; bộ đệm được tái sử dụng giữa các ô trong cùng một ảnh.
 - Kiểm tra đầu ra hữu hạn, giới hạn giá trị trong `[0,1]`, bỏ phần đệm và ghép ảnh về đúng kích thước gốc. Khi chồng lấn 64 px, bước trượt là 192 px; các ô được hòa trộn có trọng số bằng bộ đệm vòng 256 hàng.
 - Giải phóng phiên LiteRT trên cùng luồng công việc khi ViewModel bị hủy.
@@ -96,11 +96,11 @@ Thông tin đo hiệu năng gồm backend LiteRT thực tế, thời gian sao ch
 
 Các kiểm thử thiết bị hồi quy:
 
-- `ImageProcessorTest`: chuyển đổi chuẩn hóa/NCHW, giới hạn giá trị, NaN và đệm.
+- `ImageProcessorTest`: chuyển đổi chuẩn hóa/NCHW, giới hạn giá trị, NaN và phản chiếu pixel khi đệm patch biên.
 - `PatchPipelineTest`: lưới ô ảnh, hòa trộn, giải mã và xuất PNG.
 - `CpuRuntimeTest`: lượt khởi tạo đầu tiên/lượt tái sử dụng, số liệu đo, đầu ra lặp lại, tái sử dụng phiên CPU và inference khi yêu cầu GPU (chấp nhận fallback CPU có báo cáo backend thực tế).
 - `ModelCompatibilityTest`: sao chép/nạp mô hình LiteRT và suy luận ảnh ở hai kích thước, hai chế độ chồng lấn.
-- `LiteRtDftParityTest`: so sánh bốn toán tử DFT native với ONNX Runtime 1.27.0; ORT chỉ có trong APK kiểm thử.
+- `LiteRtDftParityTest`: so sánh bốn toán tử DFT native trên các model kiểm thử nhỏ với ONNX Runtime 1.27.0; ORT chỉ có trong APK kiểm thử. Bài này không xác nhận parity của toàn model thay thế hiện tại.
 
 Chạy trên điện thoại đã bật gỡ lỗi USB hoặc thiết bị Android tương thích có đủ bộ nhớ. Không dùng AVD 2 GB:
 
@@ -108,8 +108,8 @@ Chạy trên điện thoại đã bật gỡ lỗi USB hoặc thiết bị Andro
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-`ModelCompatibilityTest` riêng thực hiện suy luận trên 108 patch, ngoài các lượt CPU/GPU của `CpuRuntimeTest`. Trên SM-G780G, một patch 256×256 chạy CPU mất khoảng 60,8 giây; vì vậy toàn bộ suite có thể mất hàng giờ khi GPU fallback về CPU. Chạy các test theo lớp/phương thức trước; chỉ chạy toàn bộ suite khi có đủ thời gian và thiết bị tản nhiệt tốt. Báo cáo nằm tại `app/build/reports/androidTests/connected/debug/index.html`. Có thể cần cài lại APK gỡ lỗi sau khi Gradle dọn dữ liệu kiểm thử. Nguồn ảnh mẫu nằm trong `app/src/androidTest/assets/SOURCE.md`.
+`ModelCompatibilityTest` riêng thực hiện suy luận trên 108 patch, ngoài các lượt CPU/GPU của `CpuRuntimeTest`. Trên SM-G780G Android 13, test yêu cầu GPU đã fallback sang CPU và chạy thành công một patch 256×256; inference đo được khoảng 18,8 giây. Vì vậy toàn bộ suite có thể mất nhiều thời gian khi GPU fallback về CPU. Chạy các test theo lớp/phương thức trước; chỉ chạy toàn bộ suite khi có đủ thời gian và thiết bị tản nhiệt tốt. Báo cáo nằm tại `app/build/reports/androidTests/connected/debug/index.html`. Có thể cần cài lại APK gỡ lỗi sau khi Gradle dọn dữ liệu kiểm thử. Nguồn ảnh mẫu nằm trong `app/src/androidTest/assets/SOURCE.md`.
 
 ## Giới hạn
 
-GPU tùy thuộc thiết bị và driver; model có thể chỉ delegate một phần hoặc không delegate được toán tử nào. Trên SM-G780G, GPU CompiledModel trả `kLiteRtStatusErrorRuntimeFailure` tại `LiteRtCreateCompiledModel`; error reporter ghi `InterpreterBuilder` không tìm thấy builtin `TRANSPOSE` version 1. Yêu cầu đồng thời GPU và CPU không khắc phục được lỗi resolver này. App vẫn fallback thành công sang CPU Interpreter, nhưng GPU chưa hoạt động. Đã kiểm tra một patch đầy đủ trên CPU; chưa chạy bài ảnh 1920×1080 hoặc xác nhận parity của toàn model trên Android. Chồng lấn làm tăng thời gian xử lý và chỉ giúp giảm đường nối; kết quả không được đảm bảo giống xử lý toàn ảnh. Ảnh rất lớn có thể làm cạn bộ nhớ; ứng dụng không tự giảm độ phân giải. PNG lưu pixel sRGB 8-bit, không sao chép EXIF/GPS/HDR. ViewModel giữ trạng thái khi xoay màn hình; nếu Android hủy tiến trình, cần chọn lại ảnh. Chưa có dịch vụ chạy nền hoặc cơ chế lưu tiến độ để tiếp tục, vì vậy cần giữ ứng dụng mở trong khi xử lý.
+GPU tùy thuộc thiết bị và driver; model có thể chỉ delegate một phần hoặc không delegate được toán tử nào. Trên SM-G780G Android 13, GPU CompiledModel trả `kLiteRtStatusErrorRuntimeFailure` tại `LiteRtCreateCompiledModel`; error reporter ghi không tìm thấy builtin `TRANSPOSE` version 6. Yêu cầu đồng thời GPU và CPU không khắc phục được lỗi resolver này. Test inference một patch đã chạy thành công bằng LiteRT CPU sau fallback; GPU chưa hoạt động. Chưa chạy bài ảnh 1920×1080 hoặc xác nhận parity của toàn model thay thế với ONNX Runtime trên Android. Chồng lấn làm tăng thời gian xử lý và chỉ giúp giảm đường nối; kết quả không được đảm bảo giống xử lý toàn ảnh. Ảnh rất lớn có thể làm cạn bộ nhớ; ứng dụng không tự giảm độ phân giải. PNG lưu pixel sRGB 8-bit, không sao chép EXIF/GPS/HDR. ViewModel giữ trạng thái khi xoay màn hình; nếu Android hủy tiến trình, cần chọn lại ảnh. Chưa có dịch vụ chạy nền hoặc cơ chế lưu tiến độ để tiếp tục, vì vậy cần giữ ứng dụng mở trong khi xử lý.

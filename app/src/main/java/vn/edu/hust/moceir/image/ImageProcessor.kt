@@ -52,7 +52,7 @@ object ImageProcessor {
     fun allocateInputBuffer(): FloatBuffer = ByteBuffer.allocateDirect(ELEMENT_COUNT * Float.SIZE_BYTES)
             .order(ByteOrder.nativeOrder()).asFloatBuffer()
 
-    /** Crop at native scale; replicate the last valid row/column into right/bottom padding. */
+    /** Crop at native scale; reflect image content into right/bottom padding. */
     fun readPatch(source: Bitmap, patch: Patch, buffer: FloatBuffer, pixels: IntArray) {
         require(pixels.size == PIXEL_COUNT && buffer.capacity() == ELEMENT_COUNT)
         require(patch.x >= 0 && patch.y >= 0 && patch.width in 1..WIDTH && patch.height in 1..HEIGHT)
@@ -60,9 +60,9 @@ object ImageProcessor {
         source.getPixels(pixels, 0, WIDTH, patch.x, patch.y, patch.width, patch.height)
         buffer.clear()
         for (y in 0 until HEIGHT) {
-            val row = minOf(y, patch.height - 1) * WIDTH
+            val row = reflectedIndex(y, patch.height) * WIDTH
             for (x in 0 until WIDTH) {
-                val pixel = pixels[row + minOf(x, patch.width - 1)]
+                val pixel = pixels[row + reflectedIndex(x, patch.width)]
                 val alpha = Color.alpha(pixel) / 255f
                 val index = y * WIDTH + x
                 buffer.put(index, Color.red(pixel) / 255f * alpha + (1f - alpha))
@@ -71,6 +71,13 @@ object ImageProcessor {
             }
         }
         buffer.rewind()
+    }
+
+    private fun reflectedIndex(index: Int, length: Int): Int {
+        if (length == 1) return 0
+        val period = 2 * (length - 1)
+        val position = index % period
+        return if (position < length) position else period - position
     }
 
     /** Convert the NCHW LiteRT output buffer to an sRGB bitmap. */

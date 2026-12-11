@@ -46,18 +46,20 @@ class ImageProcessorTest {
     }
 
     @Test
-    fun partialPatchReplicatesEdgesWithoutResizingSource() {
+    fun partialPatchReflectsEdgesWithoutResizingSource() {
         val source = Bitmap.createBitmap(32, 64, Bitmap.Config.ARGB_8888)
         try {
-            source.eraseColor(Color.RED)
-            source.setPixel(31, 63, Color.BLUE)
+            for (y in 0 until source.height) for (x in 0 until source.width) {
+                source.setPixel(x, y, Color.rgb(x, y, x + y))
+            }
             val input = ImageProcessor.allocateInputBuffer()
             ImageProcessor.readPatch(source, vn.edu.hust.moceir.image.Patch(0, 0, 32, 64), input, IntArray(65536))
             val padded = ImageProcessor.fromNchw(input)
             try {
-                assertEquals(Color.RED, padded.getPixel(0, 0))
-                assertEquals(Color.BLUE, padded.getPixel(31, 63))
-                assertEquals(Color.BLUE, padded.getPixel(255, 255))
+                assertEquals(source.getPixel(0, 0), padded.getPixel(0, 0))
+                assertEquals(source.getPixel(30, 63), padded.getPixel(32, 63))
+                assertEquals(source.getPixel(31, 62), padded.getPixel(31, 64))
+                assertEquals(source.getPixel(7, 3), padded.getPixel(255, 255))
                 assertEquals(32, source.width)
                 assertEquals(64, source.height)
                 assertTrue(!source.isRecycled)
