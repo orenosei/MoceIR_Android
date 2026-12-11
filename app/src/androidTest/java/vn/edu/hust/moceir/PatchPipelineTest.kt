@@ -18,7 +18,7 @@ import vn.edu.hust.moceir.image.ImageProcessor
 import vn.edu.hust.moceir.image.PatchComposer
 import vn.edu.hust.moceir.image.PatchGrid
 
-/** Pixel fixtures verify geometry/blending only, independently of the actual ONNX tests. */
+/** Pixel fixtures verify geometry/blending independently of model-runtime tests. */
 @RunWith(AndroidJUnit4::class)
 class PatchPipelineTest {
     @Test

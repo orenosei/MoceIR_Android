@@ -3,8 +3,10 @@
 .kotlin/
 .idea/
 **/build/
+tools/generated/
 local.properties
 *.iml
 .DS_Store
 .android-sdk/
 __pycache__/
+last.ckpt

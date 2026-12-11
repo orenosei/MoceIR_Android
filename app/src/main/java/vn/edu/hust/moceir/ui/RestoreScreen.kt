@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import vn.edu.hust.moceir.image.PatchGrid
+import vn.edu.hust.moceir.model.ExecutionTarget
 import java.util.Locale
 
 @Composable
@@ -64,7 +66,7 @@ fun RestoreScreen(viewModel: RestoreViewModel) {
                 Text("AIO5 · Phục hồi ảnh trên điện thoại", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "CPU · Offline · Giữ độ phân giải gốc",
+                    "LiteRT · Offline",
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelLarge,
                 )
@@ -96,6 +98,25 @@ fun RestoreScreen(viewModel: RestoreViewModel) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "Xử lý lần lượt từng vùng 256 × 256, giữ nguyên kích thước và tỷ lệ ảnh.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text("Bộ xử lý", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.executionTarget == ExecutionTarget.CPU,
+                            enabled = !state.isBusy,
+                            onClick = { viewModel.setExecutionTarget(ExecutionTarget.CPU) },
+                            label = { Text("CPU") },
+                        )
+                        FilterChip(
+                            selected = state.executionTarget == ExecutionTarget.GPU,
+                            enabled = !state.isBusy,
+                            onClick = { viewModel.setExecutionTarget(ExecutionTarget.GPU) },
+                            label = { Text("GPU") },
+                        )
+                    }
+                    Text(
+                        "GPU có thể chỉ chạy một phần toán tử; custom DFT và các toán tử chưa được hỗ trợ sẽ chạy trên CPU.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Row(

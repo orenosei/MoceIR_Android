@@ -66,6 +66,6 @@ def inspect(path):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('model', nargs='?', type=Path,
-                        default=Path('app/src/main/assets/models/moce_ir_s_aio5.onnx'))
+                        default=Path('tools/rollback_models/moce_ir_s_aio5.onnx'))
     args = parser.parse_args()
     print(json.dumps(inspect(args.model), indent=2))

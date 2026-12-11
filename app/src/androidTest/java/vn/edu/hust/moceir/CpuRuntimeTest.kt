@@ -10,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import vn.edu.hust.moceir.model.ExecutionTarget
 import vn.edu.hust.moceir.model.InferenceBenchmark
 import vn.edu.hust.moceir.model.ModelManager
 import vn.edu.hust.moceir.model.SessionPhase
@@ -17,7 +18,7 @@ import vn.edu.hust.moceir.model.SessionPhase
 @RunWith(AndroidJUnit4::class)
 class CpuRuntimeTest {
     @Test
-    fun cpuRestorationReusesSessionAndMeasuresEveryPatch() = runBlocking<Unit> {
+    fun liteRtRestorationReusesSessionAndMeasuresEveryPatch() = runBlocking<Unit> {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(
@@ -31,7 +32,7 @@ class CpuRuntimeTest {
                 val sessionId = first.benchmark.runtime.sessionId
                 try {
                     assertEquals(SessionPhase.READY, manager.status.value.phase)
-                    assertEquals("CPUExecutionProvider", first.benchmark.runtime.configuredProviders)
+                    assertEquals("LiteRT CPU", first.benchmark.runtime.backend)
                     assertFalse(first.benchmark.sessionReused)
                     assertTrue(first.benchmark.modelLoadMs > 0)
                     assertEquals(4, first.patchCount)
@@ -51,6 +52,45 @@ class CpuRuntimeTest {
             }
         } finally {
             if (tiled !== photo) tiled.recycle()
+            photo.recycle()
+        }
+    }
+
+    @Test
+    fun gpuRequestReportsTheActualRuntimeAndCanFallBackToCpu() = runBlocking<Unit> {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(
+            instrumentation.context.assets, "restoration-input.jpg")) { decoder, _, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        val patch = Bitmap.createScaledBitmap(photo, 256, 256, true)
+        try {
+            ModelManager(context).use { manager ->
+                manager.setExecutionTarget(ExecutionTarget.GPU)
+                val result = manager.restore(patch)
+                try {
+                    assertEquals(ExecutionTarget.GPU, result.benchmark.runtime.requestedTarget)
+                    assertEquals(SessionPhase.READY, result.benchmark.runtime.phase)
+                    val backend = result.benchmark.runtime.backend
+                    assertTrue(
+                        "Unexpected reported backend: $backend",
+                        backend == "LiteRT CPU" || backend.startsWith("LiteRT GPU"),
+                    )
+                    if (backend == "LiteRT CPU") {
+                        assertTrue(
+                            "CPU fallback must explain why GPU was not used",
+                            !result.benchmark.runtime.warning.isNullOrBlank(),
+                        )
+                    }
+                    assertEquals(256, result.bitmap.width)
+                    assertEquals(256, result.bitmap.height)
+                } finally {
+                    result.bitmap.recycle()
+                }
+            }
+        } finally {
+            if (patch !== photo) patch.recycle()
             photo.recycle()
         }
     }

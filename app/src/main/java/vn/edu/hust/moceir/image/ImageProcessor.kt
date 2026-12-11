@@ -41,7 +41,7 @@ object ImageProcessor {
         )
     }
 
-    /** RGB [0,1], planar NCHW. Native-order direct buffer stays alive with OnnxTensor. */
+    /** RGB [0,1], planar NCHW in a native-order direct buffer for LiteRT JNI. */
     fun toNchw(bitmap: Bitmap): FloatBuffer {
         require(bitmap.width == WIDTH && bitmap.height == HEIGHT)
         return allocateInputBuffer().also {
@@ -73,7 +73,7 @@ object ImageProcessor {
         buffer.rewind()
     }
 
-    /** Consume the output before OrtSession.Result is closed. */
+    /** Convert the NCHW LiteRT output buffer to an sRGB bitmap. */
     fun fromNchw(output: FloatBuffer): Bitmap {
         val values = output.duplicate()
         require(values.remaining() == ELEMENT_COUNT) { "Output phải có $ELEMENT_COUNT phần tử." }

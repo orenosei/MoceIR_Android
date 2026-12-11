@@ -1,0 +1,8 @@
+[
+{
+  "directory": "D:/slide/MoceIR/MoceIR_ONNX/app/.cxx/Debug/2b6ett4i/x86_64",
+  "command": "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\ndk\\30.0.16248370\\toolchains\\llvm\\prebuilt\\windows-x86_64\\bin\\clang++.exe --target=x86_64-none-linux-android29 --sysroot=C:/Users/ADMIN/AppData/Local/Android/Sdk/ndk/30.0.16248370/toolchains/llvm/prebuilt/windows-x86_64/sysroot -Dmoceir_litert_EXPORTS -ID:/slide/MoceIR/MoceIR_ONNX/app/src/main/cpp/include -ID:/slide/MoceIR/MoceIR_ONNX/app/.cxx/Debug/2b6ett4i/x86_64/generated -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -fno-limit-debug-info  -fPIC -Wall -Wextra -o CMakeFiles\\moceir_litert.dir\\moceir_litert.cpp.o -c D:\\slide\\MoceIR\\MoceIR_ONNX\\app\\src\\main\\cpp\\moceir_litert.cpp",
+  "file": "D:/slide/MoceIR/MoceIR_ONNX/app/src/main/cpp/moceir_litert.cpp",
+  "output": "D:/slide/MoceIR/MoceIR_ONNX/app/.cxx/Debug/2b6ett4i/x86_64/CMakeFiles/moceir_litert.dir/moceir_litert.cpp.o"
+}
+]

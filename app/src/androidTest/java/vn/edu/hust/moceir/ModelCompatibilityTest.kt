@@ -16,20 +16,33 @@ import org.junit.runner.RunWith
 import vn.edu.hust.moceir.image.ImageExporter
 import vn.edu.hust.moceir.image.PatchGrid
 import vn.edu.hust.moceir.model.ModelManager
+import vn.edu.hust.moceir.model.SessionPhase
 
-/** Real Android CPU regression: fails during prepare on ORT 1.23.2 at node_DFT_3649. */
+/** Real Android LiteRT CPU regression tests. */
 @RunWith(AndroidJUnit4::class)
 class ModelCompatibilityTest {
     @Test
-    fun originalModelWithInverseOnesidedDftLoadsOnCpu() = runBlocking<Unit> {
+    fun defaultRuntimePreparesLiteRtCpu() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         ModelManager(context).use { manager ->
             manager.prepare()
-            for (name in listOf("moce_ir_s_aio5.onnx", "moce_ir_s_aio5.onnx.data")) {
-                val packaged = context.assets.open("models/$name").use { sha256(it) }
-                val copied = File(context.filesDir, "models/$name").inputStream().use { sha256(it) }
-                assertEquals("Copied model must be byte-identical: $name", packaged, copied)
-            }
+            val runtime = manager.status.value
+            assertEquals(SessionPhase.READY, runtime.phase)
+            assertEquals("LiteRT CPU", runtime.backend)
+            assertTrue(runtime.version.isNotBlank())
+        }
+    }
+
+    @Test
+    fun liteRtModelAssetCopiesByteIdenticallyAndPrepares() = runBlocking<Unit> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        ModelManager(context).use { manager ->
+            manager.prepare()
+            val name = "moce_ir_s_aio5_litert_float32.tflite"
+            val packaged = context.assets.open("models/$name").use { sha256(it) }
+            val copied = File(context.filesDir, "models/$name").inputStream().use { sha256(it) }
+            assertEquals("Copied model must be byte-identical", packaged, copied)
+            assertEquals(SessionPhase.READY, manager.status.value.phase)
         }
     }
 
@@ -75,7 +88,8 @@ class ModelCompatibilityTest {
                                 assertEquals(width, size.outWidth)
                                 assertEquals(height, size.outHeight)
                                 Log.i("MoceIR", "Real patch test passed: ${width}x$height overlap=$overlap, " +
-                                    "patches=${result.patchCount}, CPU=${result.inferenceMs}, total=${result.totalMs} ms")
+                                    "patches=${result.patchCount}, LiteRT CPU=${result.inferenceMs}, " +
+                                        "total=${result.totalMs} ms")
                             } finally { result.bitmap.recycle() }
                         }
                     } finally {

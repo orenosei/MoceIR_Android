@@ -1,6 +1,6 @@
 {
-  "model": "app/src/main/assets/models/moce_ir_s_aio5.onnx",
-  "sha256": "7e57d7504d81928131be1f7d225d2342f4f0591b646f65eed81029b3a207a37e",
+  "model": "tools/rollback_models/moce_ir_s_aio5.onnx",
+  "sha256": "904ee9be25afb34a75dd9ede1842d4199ed66392bda9643d872eb875024e8656",
   "total_nodes": 5351,
   "operators": {
     "ai.onnx:Add": 439,

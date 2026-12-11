@@ -1,27 +1,29 @@
-# ONNX Runtime CPU
+# Ghi chú chuyển runtime sang LiteRT
 
-## Session
+## Runtime hiện tại
 
-Dependency: `com.microsoft.onnxruntime:onnxruntime-android:1.27.0`. `ModelManager` chỉ đăng ký `addCPU(true)` và tạo session từ đường dẫn model, giữ external data ở cùng thư mục. Runtime này hỗ trợ DFT inverse + onesided (IRFFT) trong graph nguyên bản.
+Production app dùng LiteRT 2.4.1 qua C API native. `ModelManager` giữ một `LiteRtNative` session trên worker tuần tự; JNI đăng ký bốn biến thể custom DFT. CPU chạy bằng LiteRT Interpreter; lựa chọn GPU thử CompiledModel OpenCL/OpenGL. Nếu GPU model không tạo được, session dọn tài nguyên GPU rồi khởi tạo CPU Interpreter và báo lỗi/fallback trong trạng thái runtime. Khi GPU model tạo thành công, trạng thái lấy số toán tử được delegate thực tế. Custom DFT chạy CPU. NNAPI chưa được cấu hình. ONNX Runtime 1.27.0 chỉ là dependency của instrumentation test để làm reference cho micro-model DFT, không nằm trong app runtime.
 
-Cấu hình: sequential execution, intra-op tối đa 4 thread, inter-op 1, optimization ALL, CPU arena và memory pattern. Một worker serialize prepare/restore/close. Session dùng lại giữa các lượt phục hồi; direct input buffer và OnnxTensor dùng lại trong mỗi ảnh. Result đóng sau khi đọc/ghép patch; session/options đóng trên worker khi manager kết thúc.
+Trên thiết bị SM-G780G Android 13, GPU accelerator và CPU XNNPACK accelerator đều được đăng ký. `LiteRtCreateCompiledModel` vẫn trả `kLiteRtStatusErrorRuntimeFailure`; bật error reporter cho biết `InterpreterBuilder` không tìm thấy builtin `TRANSPOSE` version 1. Yêu cầu đồng thời GPU và CPU không khắc phục được lỗi resolver này. App fallback sang CPU Interpreter và chạy inference một patch thành công; GPU delegation chưa được xác nhận trên thiết bị này.
 
-Tensor input/output: Float32 `[1,3,256,256]`. Pipeline giữ crop ở độ phân giải gốc, replicate padding, clamp và blending overlap 64 có trọng số. [Kiểm kê graph nguyên bản](model-operator-audit.json).
+Việc chuyển đổi được thực hiện trước khi custom DFT native parity và full-model Android parity được xác nhận, theo lựa chọn chấp nhận rủi ro của người dùng. Model ONNX và external data vẫn được giữ nguyên trong assets để có thể khôi phục bằng cách hoàn nguyên runtime/app code; bản app hiện tại không nạp chúng.
+
+Image pipeline dùng planar NCHW Float32 `[1,3,256,256]`; candidate LiteRT nhận NHWC `[1,256,256,3]` và xuất NCHW `[1,3,256,256]`. JNI kiểm tra layout và chuyển input/output phù hợp. Pipeline giữ crop ở độ phân giải gốc, replicate padding, clamp và blending overlap 64 có trọng số. Candidate hiện dùng là `moce_ir_s_aio5_litert_float32.tflite`; [kiểm kê operator graph ONNX gốc](model-operator-audit.json) là nguồn conversion.
 
 ## Định nghĩa benchmark
 
 | Chỉ số | Phạm vi |
 |---|---|
-| Copy model | Stream-copy hai file assets, tách khỏi tạo session |
-| Load model | Tạo session và kiểm tra input/output; bằng 0 khi reuse |
-| Preprocessing | Cấp phát buffer/tensor và crop/padding/RGB→NCHW |
-| Inference | Tổng thời gian các lời gọi `session.run()` |
-| Postprocessing | Cấp phát bộ ghép, đọc/kiểm tra/clamp output, ghép ảnh và đóng Result |
+| Copy model | Stream-copy file LiteRT từ assets, tách khỏi tạo session |
+| Load model | CPU: tạo Interpreter/cấp phát tensor; GPU: thử CompiledModel và buffer; bằng 0 khi reuse |
+| Preprocessing | Cấp phát direct buffer và crop/padding/RGB→NCHW |
+| Inference | Tổng thời gian các lời gọi native LiteRT |
+| Postprocessing | Đọc/clamp output và ghép ảnh |
 | Tổng pipeline | Toàn bộ `ModelManager.restore`, gồm bookkeeping ngoài các phase |
 | Trung bình mỗi patch | Tổng inference / số patch hoàn tất |
 | Tổng UI | Thêm thời gian tạo preview; không gồm chọn/đọc ảnh hoặc lưu PNG |
 
-Profiling không được bật trong app hoặc benchmark thông thường. Nếu cần debug ORT bằng trace, thu riêng khỏi lượt đo tốc độ và dùng `tools/analyze_ort_profile.py` để phân tích kernel events. `SESSION_READY` ghi provider và thời gian load; `BENCHMARK` ghi các phase, số patch và session reuse.
+Profiling không được bật trong app hoặc benchmark thông thường. `SESSION_READY` ghi backend thực tế/requested backend, version, thời gian load và cảnh báo fallback; `BENCHMARK` ghi các phase, số patch và session reuse. Một patch 256×256 trên SM-G780G chạy CPU trong 60.8 giây. Chưa chạy ảnh 1920×1080 vì bài ảnh lớn có 40–60 patch và sẽ mất thời gian đáng kể ở tốc độ CPU này.
 
 ## Kiểm tra
 
@@ -31,4 +33,4 @@ Profiling không được bật trong app hoặc benchmark thông thường. N�
 adb logcat -v time -s MoceIR AndroidRuntime
 ```
 
-Test thiết bị kiểm tra hash model copy, tensor, padding/blending, decode/export, inference ảnh thật, output CPU lặp lại và session reuse. Phiên bản công cụ, hash model và hướng dẫn cài ứng dụng nằm trong [README](../README.md).
+Trên SM-G780G, đã chạy thành công `defaultRuntimePreparesLiteRtCpu`, một inference một patch khi yêu cầu GPU (fallback báo CPU), và `LiteRtDftParityTest` so cả bốn biến thể custom DFT với ONNX Runtime. Bài inference GPU CompiledModel không thành công; log lỗi cụ thể là thiếu builtin `TRANSPOSE` version 1 trong resolver của `InterpreterBuilder`. Full suite sau thay đổi và inference ảnh 1920×1080 chưa chạy. Tránh chạy toàn bộ suite trên CPU fallback nếu không có nhiều thời gian: bài `ModelCompatibilityTest` gồm 108 patch. Xem phiên bản công cụ, hash model và hướng dẫn cài ứng dụng trong [README](../README.md).
