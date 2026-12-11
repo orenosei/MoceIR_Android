@@ -71,7 +71,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     androidResources {
-        noCompress += listOf("onnx", "data", "tflite")
+        noCompress += "tflite"
     }
     buildTypes {
         release {
@@ -98,7 +98,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("com.microsoft.onnxruntime:onnxruntime-android:1.27.0")
 }
 
 tasks.configureEach {

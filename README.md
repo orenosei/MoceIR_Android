@@ -1,6 +1,6 @@
 # MoCE-IR-S AIO5 trên Android
 
-Ứng dụng Kotlin và Jetpack Compose phục hồi ảnh ngoại tuyến bằng **LiteRT 2.4.1 native**. CPU chạy qua LiteRT Interpreter với custom DFT; khi chọn GPU, runtime thử CompiledModel với accelerator OpenCL/OpenGL và fallback sang CPU Interpreter nếu tạo model GPU thất bại. Bảng trạng thái báo backend thực tế cùng số toán tử được delegate; custom DFT chạy CPU. Trên Galaxy SM-G780G (Android 13), GPU CompiledModel lỗi khi khởi tạo nên app fallback CPU; GPU chưa được xác nhận hoạt động trên thiết bị này. ONNX Runtime không còn là thư viện thực thi của ứng dụng; ONNX Runtime 1.27.0 chỉ được dùng trong kiểm thử thiết bị làm chuẩn tham chiếu cho DFT.
+Ứng dụng Kotlin và Jetpack Compose phục hồi ảnh ngoại tuyến bằng **LiteRT 2.4.1 native**. CPU chạy qua LiteRT Interpreter với custom DFT; khi chọn GPU, runtime thử CompiledModel với accelerator OpenCL/OpenGL và fallback sang CPU Interpreter nếu tạo model GPU thất bại. Bảng trạng thái báo backend thực tế cùng số toán tử được delegate; custom DFT chạy CPU. Trên Galaxy SM-G780G (Android 13), GPU CompiledModel lỗi khi khởi tạo nên app fallback CPU; GPU chưa được xác nhận hoạt động trên thiết bị này. Repository chỉ giữ model TFLite và runtime LiteRT; không bao gồm runtime tham chiếu hay công cụ chuyển đổi model.
 
 ## Xây dựng ứng dụng
 
@@ -25,7 +25,6 @@ Trên Windows, dùng `gradlew.bat`. Bản gỡ lỗi nằm tại `app/build/outp
 | Compose BOM | 2025.04.01 |
 | LiteRT Android (native) | 2.4.1 |
 | LiteRT GPU accelerator | 2.4.1 (OpenCL/OpenGL) |
-| ONNX Runtime Android | 1.27.0 (chỉ dùng trong `androidTest`) |
 | compileSdk / targetSdk / minSdk | 35 / 35 / 29 (Android 10 trở lên) |
 | Mục tiêu Java/Kotlin | 17 |
 | ABI | arm64-v8a, x86_64 |
@@ -49,21 +48,15 @@ Tùy chọn **Giảm đường nối** bật vùng chồng lấn 64 px; khi tắ
 ```text
 app/src/main/assets/models/
 └── moce_ir_s_aio5_litert_float32.tflite  # mô hình ứng dụng đang dùng
-
-tools/rollback_models/
-├── moce_ir_s_aio5.onnx
-└── moce_ir_s_aio5.onnx.data
 ```
 
 Đầu vào `input` và đầu ra `output`: **Float32 `[1,3,256,256]`**, RGB theo NCHW. JNI chuyển trực tiếp bộ đệm NCHW vào mô hình và trả đầu ra NCHW. Mô hình LiteRT có kích thước 48.667.808 byte, gồm bốn mã toán tử DFT tùy chỉnh được đăng ký trong phần thực thi native. Mã SHA-256:
 
 ```text
 8e88d6488e129c5d508873ff0aa7e3207412132f79519d2b85bdd88b78604974  moce_ir_s_aio5_litert_float32.tflite
-904ee9be25afb34a75dd9ede1842d4199ed66392bda9643d872eb875024e8656  moce_ir_s_aio5.onnx
-eed244136870c0078d09dd9db31536b3991667f88958d7095b57c17d3a758536  moce_ir_s_aio5.onnx.data
 ```
 
-`ModelManager` sao chép tuần tự tệp `.tflite` vào `filesDir/models` bằng tệp tạm rồi đổi tên; không nạp toàn bộ mô hình vào `ByteArray`. Hai tệp ONNX được giữ trong `tools/rollback_models/` để có thể quay lui thủ công. Chúng không nằm trong APK và môi trường thực thi hiện tại không sử dụng.
+`ModelManager` sao chép tuần tự tệp `.tflite` vào `filesDir/models` bằng tệp tạm rồi đổi tên; không nạp toàn bộ mô hình vào `ByteArray`. Mô hình nguồn và pipeline chuyển đổi không được giữ trong repository; file TFLite ở trên là model được đóng gói và sử dụng trực tiếp.
 
 ## Quy trình xử lý và đo hiệu năng
 
@@ -85,12 +78,7 @@ Thông tin đo hiệu năng gồm backend LiteRT thực tế, thời gian sao ch
 - `image/`: `ImageProcessor`, `PatchGrid`, `PatchComposer`, `ImageExporter`.
 - `model/`: `ModelManager` quản lý phiên và quy trình suy luận; `RuntimeStatus` và `InferenceBenchmark` lưu trạng thái cùng số liệu.
 - `ui/`: `RestoreScreen`, `RestoreViewModel`, `RuntimeStatusPanel`, `BenchmarkPanel`, `Theme`.
-- [Cấu hình môi trường chạy LiteRT và định nghĩa số đo](docs/onnx-runtime-audit.md).
-- [Kiểm kê toán tử của mô hình ONNX gốc](docs/model-operator-audit.json); tạo lại bằng `python3 tools/inspect_model.py`.
-- Có thể tạo lại bộ chuẩn ONNX CPU trong môi trường riêng bằng `python -m pip install -r tools/requirements-onnx-baseline.txt`, sau đó chạy `python tools/create_onnx_baseline.py`. Tệp `.npz` chứa đầu vào cố định, đầu ra tham chiếu và mã băm của mô hình/dữ liệu ngoài; mặc định được lưu tại `tools/baselines/moce_ir_s_aio5_ort_1.27.0.npz`.
-- Có thể tạo lại mô hình LiteRT bằng Python 3.12 trở lên: cài `tools/requirements-litert-conversion.txt`, sau đó chạy `python tools/convert_litert_model.py`. Công cụ dùng ONNX trong `tools/rollback_models/`, chuyển bốn biến thể DFT thành toán tử native tùy chỉnh, hạ `GatherElements`/`Expand` và kiểm tra mã toán tử cùng độ bao phủ. Sau khi chuyển đổi, sao chép mô hình Float32 vào `app/src/main/assets/models/` để cập nhật mô hình ứng dụng.
-- Tạo lại các mô hình mẫu nhỏ dùng kiểm tra DFT bằng `python tools/create_litert_dft_parity_fixtures.py`. `LiteRtDftParityTest` so sánh bốn toán tử DFT native với ONNX Runtime 1.27.0 trong APK kiểm thử. Kiểm thử này chưa chạy thành công trên Android; ứng dụng đã được chuyển trước khi xác nhận độ tương đương số học theo chấp thuận rủi ro.
-- `tools/analyze_ort_profile.py`: phân tích sự kiện kernel, bộ cung cấp thực thi và toán tử từ bản ghi ORT để gỡ lỗi riêng.
+- Runtime native LiteRT nằm trong `app/src/main/cpp/`; model TFLite được đóng gói trong `app/src/main/assets/models/`.
 
 ## Kiểm thử
 
@@ -100,7 +88,6 @@ Các kiểm thử thiết bị hồi quy:
 - `PatchPipelineTest`: lưới ô ảnh, hòa trộn, giải mã và xuất PNG.
 - `CpuRuntimeTest`: lượt khởi tạo đầu tiên/lượt tái sử dụng, số liệu đo, đầu ra lặp lại, tái sử dụng phiên CPU và inference khi yêu cầu GPU (chấp nhận fallback CPU có báo cáo backend thực tế).
 - `ModelCompatibilityTest`: sao chép/nạp mô hình LiteRT và suy luận ảnh ở hai kích thước, hai chế độ chồng lấn.
-- `LiteRtDftParityTest`: so sánh bốn toán tử DFT native trên các model kiểm thử nhỏ với ONNX Runtime 1.27.0; ORT chỉ có trong APK kiểm thử. Bài này không xác nhận parity của toàn model thay thế hiện tại.
 
 Chạy trên điện thoại đã bật gỡ lỗi USB hoặc thiết bị Android tương thích có đủ bộ nhớ. Không dùng AVD 2 GB:
 
@@ -112,4 +99,4 @@ Chạy trên điện thoại đã bật gỡ lỗi USB hoặc thiết bị Andro
 
 ## Giới hạn
 
-GPU tùy thuộc thiết bị và driver; model có thể chỉ delegate một phần hoặc không delegate được toán tử nào. Trên SM-G780G Android 13, GPU CompiledModel trả `kLiteRtStatusErrorRuntimeFailure` tại `LiteRtCreateCompiledModel`; error reporter ghi không tìm thấy builtin `TRANSPOSE` version 6. Yêu cầu đồng thời GPU và CPU không khắc phục được lỗi resolver này. Test inference một patch đã chạy thành công bằng LiteRT CPU sau fallback; GPU chưa hoạt động. Chưa chạy bài ảnh 1920×1080 hoặc xác nhận parity của toàn model thay thế với ONNX Runtime trên Android. Chồng lấn làm tăng thời gian xử lý và chỉ giúp giảm đường nối; kết quả không được đảm bảo giống xử lý toàn ảnh. Ảnh rất lớn có thể làm cạn bộ nhớ; ứng dụng không tự giảm độ phân giải. PNG lưu pixel sRGB 8-bit, không sao chép EXIF/GPS/HDR. ViewModel giữ trạng thái khi xoay màn hình; nếu Android hủy tiến trình, cần chọn lại ảnh. Chưa có dịch vụ chạy nền hoặc cơ chế lưu tiến độ để tiếp tục, vì vậy cần giữ ứng dụng mở trong khi xử lý.
+GPU tùy thuộc thiết bị và driver; model có thể chỉ delegate một phần hoặc không delegate được toán tử nào. Trên SM-G780G Android 13, GPU CompiledModel trả `kLiteRtStatusErrorRuntimeFailure` tại `LiteRtCreateCompiledModel`; error reporter ghi không tìm thấy builtin `TRANSPOSE` version 6. Yêu cầu đồng thời GPU và CPU không khắc phục được lỗi resolver này. Test inference một patch đã chạy thành công bằng LiteRT CPU sau fallback; GPU chưa hoạt động. Chưa chạy bài ảnh 1920×1080 hoặc kiểm chứng chất lượng đầu ra toàn model độc lập. Chồng lấn làm tăng thời gian xử lý và chỉ giúp giảm đường nối; kết quả không được đảm bảo giống xử lý toàn ảnh. Ảnh rất lớn có thể làm cạn bộ nhớ; ứng dụng không tự giảm độ phân giải. PNG lưu pixel sRGB 8-bit, không sao chép EXIF/GPS/HDR. ViewModel giữ trạng thái khi xoay màn hình; nếu Android hủy tiến trình, cần chọn lại ảnh. Chưa có dịch vụ chạy nền hoặc cơ chế lưu tiến độ để tiếp tục, vì vậy cần giữ ứng dụng mở trong khi xử lý.

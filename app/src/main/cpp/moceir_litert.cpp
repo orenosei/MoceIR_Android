@@ -9,7 +9,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
-#include <limits>
 #include <memory>
 #include <new>
 #include <string>
@@ -199,13 +198,13 @@ TfLiteStatus PrepareDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
     if (state == nullptr || input == nullptr || output == nullptr ||
         TfLiteOpaqueNodeNumberOfInputs(node) < 1 ||
         TfLiteOpaqueNodeNumberOfOutputs(node) != 1) {
-        Report(context, "ONNX_DFT requires one input and one output tensor.");
+        Report(context, "Custom DFT requires one input and one output tensor.");
         return kTfLiteError;
     }
 
     const int rank = TfLiteOpaqueTensorNumDims(input);
     if (rank < 2 || !IsSupportedFloatType(TfLiteOpaqueTensorType(input))) {
-        Report(context, "ONNX_DFT expects a float tensor with a complex-value dimension.");
+        Report(context, "Custom DFT expects a float tensor with a complex-value dimension.");
         return kTfLiteError;
     }
 
@@ -214,7 +213,7 @@ TfLiteStatus PrepareDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
         axis += rank - 1;
     }
     if (axis < 0 || axis >= rank - 1) {
-        Report(context, "ONNX_DFT axis is outside the signal dimensions.");
+        Report(context, "Custom DFT axis is outside the signal dimensions.");
         return kTfLiteError;
     }
 
@@ -224,7 +223,7 @@ TfLiteStatus PrepareDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
          state->inputComponents != 2) ||
         (!state->config.inverse && state->config.onesided &&
          state->inputComponents != 1)) {
-        Report(context, "ONNX_DFT received an invalid real/complex component dimension.");
+        Report(context, "Custom DFT received an invalid real/complex component dimension.");
         return kTfLiteError;
     }
 
@@ -233,7 +232,7 @@ TfLiteStatus PrepareDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
     if (TfLiteOpaqueNodeNumberOfInputs(node) > 1) {
         if (!ReadDftLength(TfLiteOpaqueNodeGetInput(context, node, 1),
                            &state->dftLength)) {
-            Report(context, "ONNX_DFT received an invalid dft_length tensor.");
+            Report(context, "Custom DFT received an invalid dft_length tensor.");
             return kTfLiteError;
         }
     } else if (state->config.inverse && state->config.onesided) {
@@ -242,7 +241,7 @@ TfLiteStatus PrepareDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
         state->dftLength = state->inputAxisLength;
     }
     if (state->dftLength <= 0 || state->dftLength > 1024) {
-        Report(context, "ONNX_DFT dft_length must be in the range [1, 1024].");
+        Report(context, "Custom DFT dft_length must be in the range [1, 1024].");
         return kTfLiteError;
     }
 
@@ -275,7 +274,7 @@ TfLiteStatus PrepareDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
         state->cosines.resize(tableSize);
         state->sines.resize(tableSize);
     } catch (const std::bad_alloc&) {
-        Report(context, "ONNX_DFT could not allocate its transform tables.");
+        Report(context, "Custom DFT could not allocate its transform tables.");
         return kTfLiteError;
     }
     const double sign = state->config.inverse ? 1.0 : -1.0;
@@ -291,7 +290,7 @@ TfLiteStatus PrepareDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
 
     TfLiteIntArray* outputShape = TfLiteIntArrayCreate(rank);
     if (outputShape == nullptr) {
-        Report(context, "ONNX_DFT could not allocate its output shape.");
+        Report(context, "Custom DFT could not allocate its output shape.");
         return kTfLiteError;
     }
     for (int i = 0; i < rank; ++i) {
@@ -395,7 +394,7 @@ TfLiteStatus InvokeDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
     const TfLiteOpaqueTensor* input = TfLiteOpaqueNodeGetInput(context, node, 0);
     TfLiteOpaqueTensor* output = TfLiteOpaqueNodeGetOutput(context, node, 0);
     if (state == nullptr || input == nullptr || output == nullptr) {
-        Report(context, "ONNX_DFT has no input, output, or prepared state.");
+        Report(context, "Custom DFT has no input, output, or prepared state.");
         return kTfLiteError;
     }
 
@@ -405,7 +404,7 @@ TfLiteStatus InvokeDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
     void* outputData = TfLiteOpaqueTensorData(output);
     if (!IsSupportedFloatType(inputType) || inputType != outputType ||
         inputData == nullptr || outputData == nullptr) {
-        Report(context, "ONNX_DFT input/output buffers have unsupported types.");
+        Report(context, "Custom DFT input/output buffers have unsupported types.");
         return kTfLiteError;
     }
 
@@ -425,7 +424,7 @@ TfLiteStatus InvokeDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
         TfLiteOpaqueTensorByteSize(output) !=
             outputElements * (outputType == kTfLiteFloat32 ? sizeof(float)
                                                             : sizeof(uint16_t))) {
-        Report(context, "ONNX_DFT tensor byte sizes do not match their dimensions.");
+        Report(context, "Custom DFT tensor byte sizes do not match their dimensions.");
         return kTfLiteError;
     }
 
@@ -936,26 +935,6 @@ bool InitializeRuntime(Session* session, const char* modelPath, bool requestGpu,
     return InitializeCpuInterpreter(session, modelPath, error);
 }
 
-bool MatchesShape(JNIEnv* env, jintArray expectedShape,
-                  const TfLiteTensor* tensor) {
-    if (expectedShape == nullptr || tensor == nullptr) {
-        return false;
-    }
-    const jsize rank = env->GetArrayLength(expectedShape);
-    if (rank != TfLiteTensorNumDims(tensor)) {
-        return false;
-    }
-    for (jsize axis = 0; axis < rank; ++axis) {
-        jint expectedDimension = 0;
-        env->GetIntArrayRegion(expectedShape, axis, 1, &expectedDimension);
-        if (env->ExceptionCheck() ||
-            expectedDimension != TfLiteTensorDim(tensor, axis)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -1137,101 +1116,4 @@ extern "C" JNIEXPORT void JNICALL
 Java_vn_edu_hust_moceir_model_LiteRtNative_nativeClose(
     JNIEnv*, jobject, jlong handle) {
     delete FromHandle(handle);
-}
-
-extern "C" JNIEXPORT jfloatArray JNICALL
-Java_vn_edu_hust_moceir_model_LiteRtDftParityBridge_nativeRun(
-    JNIEnv* env, jobject, jstring modelPath, jfloatArray inputValues,
-    jintArray expectedInputShape, jintArray expectedOutputShape) {
-    if (modelPath == nullptr || inputValues == nullptr) {
-        ThrowJavaException(env, "Thiếu model hoặc input cho kiểm thử DFT.");
-        return nullptr;
-    }
-
-    const char* path = env->GetStringUTFChars(modelPath, nullptr);
-    if (path == nullptr) {
-        return nullptr;
-    }
-    auto session = std::unique_ptr<Session>(new (std::nothrow) Session());
-    if (session == nullptr) {
-        env->ReleaseStringUTFChars(modelPath, path);
-        ThrowJavaException(env, "Không đủ bộ nhớ để tạo DFT test session.");
-        return nullptr;
-    }
-    session->model = TfLiteModelCreateFromFile(path);
-    env->ReleaseStringUTFChars(modelPath, path);
-    if (session->model == nullptr) {
-        ThrowJavaException(env, "Không đọc được model LiteRT kiểm thử DFT.");
-        return nullptr;
-    }
-
-    TfLiteInterpreterOptions* options = TfLiteInterpreterOptionsCreate();
-    if (options == nullptr) {
-        ThrowJavaException(env, "Không tạo được LiteRT DFT test options.");
-        return nullptr;
-    }
-    TfLiteInterpreterOptionsSetNumThreads(options, 1);
-    TfLiteInterpreterOptionsSetErrorReporter(options, LogRuntimeError, nullptr);
-    if (!RegisterDftOperators(options)) {
-        TfLiteInterpreterOptionsDelete(options);
-        ThrowJavaException(env, "Không đăng ký được custom DFT cho parity test.");
-        return nullptr;
-    }
-    session->interpreter = TfLiteInterpreterCreate(session->model, options);
-    TfLiteInterpreterOptionsDelete(options);
-    if (session->interpreter == nullptr ||
-        TfLiteInterpreterAllocateTensors(session->interpreter) != kTfLiteOk) {
-        ThrowJavaException(env, "LiteRT không cấp phát được model DFT test.");
-        return nullptr;
-    }
-    if (TfLiteInterpreterGetInputTensorCount(session->interpreter) != 1 ||
-        TfLiteInterpreterGetOutputTensorCount(session->interpreter) != 1) {
-        ThrowJavaException(env, "Model DFT test harus memiliki satu input dan output.");
-        return nullptr;
-    }
-
-    TfLiteTensor* input =
-        TfLiteInterpreterGetInputTensor(session->interpreter, 0);
-    const TfLiteTensor* output =
-        TfLiteInterpreterGetOutputTensor(session->interpreter, 0);
-    const jsize inputCount = env->GetArrayLength(inputValues);
-    if (TfLiteTensorType(input) != kTfLiteFloat32 ||
-        TfLiteTensorType(output) != kTfLiteFloat32 ||
-        !MatchesShape(env, expectedInputShape, input) ||
-        !MatchesShape(env, expectedOutputShape, output) ||
-        TfLiteTensorByteSize(input) !=
-            static_cast<size_t>(inputCount) * sizeof(jfloat)) {
-        ThrowJavaException(env, "Shape hoặc kiểu tensor DFT test không khớp.");
-        return nullptr;
-    }
-
-    env->GetFloatArrayRegion(
-        inputValues, 0, inputCount,
-        static_cast<jfloat*>(TfLiteTensorData(input)));
-    if (env->ExceptionCheck()) {
-        return nullptr;
-    }
-    if (TfLiteInterpreterInvoke(session->interpreter) != kTfLiteOk) {
-        ThrowJavaException(env, "LiteRT custom DFT inference thất bại.");
-        return nullptr;
-    }
-
-    output = TfLiteInterpreterGetOutputTensor(session->interpreter, 0);
-    const size_t outputBytes = TfLiteTensorByteSize(output);
-    if (outputBytes % sizeof(jfloat) != 0 ||
-        outputBytes / sizeof(jfloat) >
-            static_cast<size_t>(std::numeric_limits<jsize>::max())) {
-        ThrowJavaException(env, "Kích thước output DFT test không hợp lệ.");
-        return nullptr;
-    }
-    const jsize outputCount =
-        static_cast<jsize>(outputBytes / sizeof(jfloat));
-    jfloatArray result = env->NewFloatArray(outputCount);
-    if (result == nullptr) {
-        return nullptr;
-    }
-    env->SetFloatArrayRegion(
-        result, 0, outputCount,
-        static_cast<const jfloat*>(TfLiteTensorData(output)));
-    return env->ExceptionCheck() ? nullptr : result;
 }
