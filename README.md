@@ -1,10 +1,10 @@
 # MoCE-IR-S AIO5 trên Android
 
-Ứng dụng Kotlin và Jetpack Compose phục hồi ảnh ngoại tuyến bằng **LiteRT 2.4.2 native**. Khi chọn GPU, runtime tạo CompiledModel với accelerator OpenCL/OpenGL; nếu không khởi tạo được, ứng dụng báo nguyên nhân rồi fallback sang CPU Interpreter. Model hiện tại dùng opcode builtin; CompiledModel giữ resolver mặc định của LiteRT. Trên Galaxy SM-G780G (Android 13), GPU khởi tạo thành công và delegate 134/6184 toán tử; các toán tử còn lại chạy trên CPU. Repository chỉ giữ model TFLite và runtime LiteRT; không bao gồm runtime tham chiếu hay công cụ chuyển đổi model.
+Ứng dụng Kotlin và Jetpack Compose phục hồi ảnh ngoại tuyến bằng **LiteRT 2.4.2 native**. Chế độ mặc định dùng **CPU CompiledModel với XNNPACK 6 luồng** và model chỉ chạy expert được chọn. Chế độ GPU dùng model tương thích với accelerator của thiết bị. App hiển thị backend thực tế sau khi khởi tạo.
 
 ## Xây dựng ứng dụng
 
-Yêu cầu JDK 17 hoặc 21, Android SDK Platform 35 và Build Tools 35.0.0. Đặt đường dẫn Android SDK của máy trong `local.properties`:
+Yêu cầu JDK 17 hoặc 21, Android SDK Platform 35, Build Tools 35.0.0, NDK 30.0.16248370 và CMake 4.1.2. Đặt đường dẫn Android SDK của máy trong `local.properties`:
 
 ```properties
 sdk.dir=/path/to/android-sdk
@@ -16,7 +16,7 @@ Mở dự án trong Android Studio hoặc chạy lệnh sau từ thư mục gố
 ./gradlew :app:assembleDebug :app:assembleRelease :app:lintDebug :app:assembleDebugAndroidTest
 ```
 
-Trên Windows, dùng `gradlew.bat`. Bản gỡ lỗi nằm tại `app/build/outputs/apk/debug/app-debug.apk`. Bản phát hành chưa được ký để phân phối.
+Trên Windows, dùng `gradlew.bat`. Bản gỡ lỗi nằm tại `app/build/outputs/apk/debug/app-debug.apk`. Bản phát hành chưa được ký để phân phối. Khi cần cập nhật APK thử nghiệm đã cài trên S24+, dùng `./gradlew :app:assembleDebug -PmoceirApplicationId=vn.edu.hust.moceir.gpuresearch` với cùng khóa ký debug.
 
 | Thành phần | Phiên bản/cấu hình |
 |---|---|
@@ -37,7 +37,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n vn.edu.hust.moceir/.MainActivity
 ```
 
-Chọn **CPU** hoặc **GPU** trong mục **Bộ xử lý**, chọn ảnh trên điện thoại rồi nhấn **Restore Image**. CPU là lựa chọn mặc định. Khi chọn GPU, LiteRT thử tạo CompiledModel GPU; nếu accelerator/model không khởi tạo được, ứng dụng báo nguyên nhân rồi chạy CPU Interpreter. Nếu model GPU tạo được nhưng không delegate toán tử nào, trạng thái cũng báo CPU. Custom DFT và các toán tử không được delegate chạy trên CPU. Đổi backend khi ứng dụng rảnh sẽ đóng session hiện tại; lựa chọn mới được áp dụng ở lần phục hồi kế tiếp. NNAPI chưa được bật.
+Chọn **CPU** hoặc **GPU** trong mục **Bộ xử lý**, chọn ảnh rồi nhấn **Restore Image**. Chế độ CPU dùng model TFLite tối ưu từ checkpoint AIO5. Chế độ GPU dùng model riêng để giữ chất lượng đầu ra, với FP32 và backend do LiteRT chọn. Những phép tính GPU không nhận được tiếp tục chạy trên CPU. Nếu không khởi tạo được GPU, app báo lý do và dùng CPU Interpreter với model tương thích GPU. Đổi chế độ khi ứng dụng rảnh sẽ đóng phiên hiện tại. Chế độ mới được áp dụng ở lượt phục hồi kế tiếp.
 
 Tùy chọn **Giảm đường nối** bật vùng chồng lấn 64 px; khi tắt, các ô ảnh không chồng lấn. Có thể dừng sau khi ô đang xử lý hoàn tất. Nút **Lưu ảnh phục hồi (PNG)** mở trình chọn vị trí lưu của Android.
 
@@ -45,18 +45,14 @@ Tùy chọn **Giảm đường nối** bật vùng chồng lấn 64 px; khi tắ
 
 ## Mô hình
 
-```text
-app/src/main/assets/models/
-└── moce_ir_s_aio5_litert_float32.tflite  # mô hình ứng dụng đang dùng
-```
+Cả hai model nhận và trả RGB NCHW Float32 `[1,3,256,256]`. `ModelManager` sao chép từng model vào `filesDir/models` qua tệp tạm và dùng lại bản sao trong cùng tiến trình.
 
-Đầu vào `input` và đầu ra `output`: **Float32 `[1,3,256,256]`**, RGB theo NCHW. JNI chuyển trực tiếp bộ đệm NCHW vào mô hình và trả đầu ra NCHW. Mô hình LiteRT có kích thước 48.667.808 byte; operator-code table có 24 entry và không chứa `custom_code` DFT. CPU Interpreter vẫn đăng ký các custom DFT để tương thích với model dùng các opcode đó. Mã SHA-256:
+| Chế độ | Model trong `app/src/main/assets/models/` |
+|---|---|
+| CPU | `moce_ir_s_aio5_litert_float32.tflite` |
+| GPU | `moce_ir_s_aio5_opencl.tflite` |
 
-```text
-8e88d6488e129c5d508873ff0aa7e3207412132f79519d2b85bdd88b78604974  moce_ir_s_aio5_litert_float32.tflite
-```
-
-`ModelManager` sao chép tuần tự tệp `.tflite` vào `filesDir/models` bằng tệp tạm rồi đổi tên; không nạp toàn bộ mô hình vào `ByteArray`. Mô hình nguồn và pipeline chuyển đổi không được giữ trong repository; file TFLite ở trên là model được đóng gói và sử dụng trực tiếp.
+Các bước xuất lại model CPU, tạo model GPU và đối chiếu với PyTorch nằm trong [hướng dẫn xuất TFLite](docs/moceir-export.md).
 
 ## Quy trình xử lý và đo hiệu năng
 
@@ -95,8 +91,8 @@ Chạy trên điện thoại đã bật gỡ lỗi USB hoặc thiết bị Andro
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-`ModelCompatibilityTest` đã qua 4/4 test, `CpuRuntimeTest` qua 2/2 và toàn bộ suite qua 14/14 test (0 lỗi, 0 bỏ qua) trên SM-G780G Android 13. Test `gpuSessionCanRunAndCloseRepeatedly` tạo session, suy luận rồi đóng ba lần liên tiếp mà không abort. Nguyên nhân abort cũ là hủy nhầm `LiteRtTensorBufferRequirements`: API trả về handle do `CompiledModel` sở hữu, chỉ hợp lệ theo vòng đời model. Đã bỏ thao tác hủy đó. Ảnh 403×317 qua ở cả hai chế độ overlap; 1920×1080 qua với 40/60 patch. Đây là test LiteRT CPU: ảnh 1920×1080 mất khoảng 644 giây khi overlap tắt và 1056 giây khi bật. GPU 256×256 dùng OpenGL, delegate 134/6184 node; một patch mất khoảng 10,9–14,3 giây inference trong các vòng đo. Toàn suite mất 34m13s theo báo cáo tại `app/build/reports/androidTests/connected/debug/index.html`. Build đã biên dịch và đóng gói cả `arm64-v8a` lẫn `x86_64`; runtime được kiểm tra trên SM-G780G arm64. Có thể cần cài lại APK gỡ lỗi sau khi Gradle dọn dữ liệu kiểm thử. Nguồn ảnh mẫu nằm trong `app/src/androidTest/assets/SOURCE.md`.
+Nguồn ảnh mẫu nằm trong [SOURCE.md](app/src/androidTest/assets/SOURCE.md). Báo cáo trên [SM-G780G](docs/litert-gpu-sm-g780g.md) ghi lại kết quả của graph trước bản 1.4.
 
 ## Giới hạn
 
-GPU tùy thuộc thiết bị và driver; model hiện chưa chạy hoàn toàn trên GPU. Log trên SM-G780G cho biết GPU delegate từ chối `ADD` trên tensor Float32 rank 6 do giới hạn số chiều; FlatBuffer có 40 node `ADD` rank 6 với 12 shape khác nhau, tập trung trong các khối `FFTAttention`. GPU nhận 134/6184 node và tạo 3 partition; thiết bị không hỗ trợ OpenCL nên LiteRT dùng OpenGL. Bảng opcode có 24 entry và không có custom DFT hoặc `GATHER_ND`; DFT đã được hạ thành builtin. Chi tiết node count và shape có trong [`docs/litert-gpu-sm-g780g.md`](docs/litert-gpu-sm-g780g.md). Backend chỉ được gọi là GPU-only khi LiteRT xác nhận chạy hoàn toàn trên accelerator ngoài CPU. Toàn suite kiểm thử đã qua, nhưng chưa sửa graph hoặc kiểm tra parity CPU/GPU; vì vậy chưa chạy benchmark nghiệm thu GPU-only trên ảnh lớn. Chồng lấn làm tăng thời gian xử lý và chỉ giúp giảm đường nối; kết quả không được đảm bảo giống xử lý toàn ảnh. Ảnh rất lớn có thể làm cạn bộ nhớ; ứng dụng không tự giảm độ phân giải. PNG lưu pixel sRGB 8-bit, không sao chép EXIF/GPS/HDR. ViewModel giữ trạng thái khi xoay màn hình; nếu Android hủy tiến trình, cần chọn lại ảnh. Chưa có dịch vụ chạy nền hoặc cơ chế lưu tiến độ để tiếp tục, vì vậy cần giữ ứng dụng mở trong khi xử lý.
+Khả năng delegate phụ thuộc thiết bị, driver, toán tử và shape. Trên S24+, chế độ GPU của bản 1.4 chạy hybrid với 134/6.118 toán tử trên GPU. Chồng lấn làm tăng thời gian xử lý và chỉ giúp giảm đường nối; kết quả không được đảm bảo giống xử lý toàn ảnh. Ảnh rất lớn có thể làm cạn bộ nhớ; ứng dụng không tự giảm độ phân giải. PNG lưu pixel sRGB 8-bit, không sao chép EXIF/GPS/HDR. ViewModel giữ trạng thái khi xoay màn hình; nếu Android hủy tiến trình, cần chọn lại ảnh. Chưa có dịch vụ chạy nền hoặc cơ chế lưu tiến độ để tiếp tục, vì vậy cần giữ ứng dụng mở trong khi xử lý.

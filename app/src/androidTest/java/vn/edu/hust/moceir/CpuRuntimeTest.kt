@@ -32,7 +32,7 @@ class CpuRuntimeTest {
                 val sessionId = first.benchmark.runtime.sessionId
                 try {
                     assertEquals(SessionPhase.READY, manager.status.value.phase)
-                    assertEquals("LiteRT CPU", first.benchmark.runtime.backend)
+                    assertEquals("LiteRT CPU CompiledModel", first.benchmark.runtime.backend)
                     assertFalse(first.benchmark.sessionReused)
                     assertTrue(first.benchmark.modelLoadMs > 0)
                     assertEquals(4, first.patchCount)

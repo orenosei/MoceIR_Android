@@ -116,7 +116,7 @@ fun RestoreScreen(viewModel: RestoreViewModel) {
                         )
                     }
                     Text(
-                        "GPU có thể chỉ chạy một phần toán tử; custom DFT và các toán tử chưa được hỗ trợ sẽ chạy trên CPU.",
+                        "Chế độ GPU dùng model tương thích OpenCL và CPU cho các phép tính còn lại.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Row(

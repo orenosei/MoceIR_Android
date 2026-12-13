@@ -29,7 +29,7 @@ class ModelCompatibilityTest {
             manager.prepare()
             val runtime = manager.status.value
             assertEquals(SessionPhase.READY, runtime.phase)
-            assertEquals("LiteRT CPU", runtime.backend)
+            assertEquals("LiteRT CPU CompiledModel", runtime.backend)
             assertTrue(runtime.version.isNotBlank())
         }
     }

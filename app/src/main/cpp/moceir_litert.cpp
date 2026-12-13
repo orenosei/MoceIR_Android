@@ -31,6 +31,7 @@ constexpr char kLogTag[] = "MoceIR-LiteRT";
 constexpr int kImageWidth = 256;
 constexpr int kImageHeight = 256;
 constexpr int kChannels = 3;
+constexpr int kCpuThreads = 6;
 constexpr size_t kImageElementCount =
     static_cast<size_t>(kImageWidth) * kImageHeight * kChannels;
 constexpr double kTwoPi = 6.283185307179586476925286766559;
@@ -102,27 +103,28 @@ void Report(TfLiteOpaqueContext* context, const char* message) {
     TfLiteOpaqueContextReportError(context, "%s", message);
 }
 
-LiteRtStatus AddBufferedRuntimeErrorReporter(LiteRtOptions options) {
-    // The pinned LiteRT AAR does not export its runtime-options builder API.
-    constexpr char payloadText[] = "error_reporter_mode = 2\n";
-    char* payload = static_cast<char*>(std::malloc(sizeof(payloadText)));
+LiteRtStatus AddTextOptions(LiteRtOptions options, const char* identifier,
+                            const char* configuration) {
+    auto* payload = strdup(configuration);
     if (payload == nullptr) {
         return kLiteRtStatusErrorMemoryAllocationFailure;
     }
-    std::memcpy(payload, payloadText, sizeof(payloadText));
-
-    LiteRtOpaqueOptions runtimeOptions = nullptr;
-    LiteRtStatus status = LiteRtCreateOpaqueOptions(
-            "runtime_options_string", payload, std::free, &runtimeOptions);
+    LiteRtOpaqueOptions opaque = nullptr;
+    auto status = LiteRtCreateOpaqueOptions(identifier, payload, std::free, &opaque);
     if (status != kLiteRtStatusOk) {
         std::free(payload);
         return status;
     }
-    status = LiteRtAddOpaqueOptions(options, runtimeOptions);
+    status = LiteRtAddOpaqueOptions(options, opaque);
     if (status != kLiteRtStatusOk) {
-        LiteRtDestroyOpaqueOptions(runtimeOptions);
+        LiteRtDestroyOpaqueOptions(opaque);
     }
     return status;
+}
+
+LiteRtStatus AddBufferedRuntimeErrorReporter(LiteRtOptions options) {
+    // The pinned LiteRT AAR does not export its runtime-options builder API.
+    return AddTextOptions(options, "runtime_options_string", "error_reporter_mode = 2\n");
 }
 
 bool IsSupportedFloatType(TfLiteType type) {
@@ -641,6 +643,19 @@ LiteRtStatus CreateCompiledModelForAccelerators(
     if (status != kLiteRtStatusOk) {
         return status;
     }
+    *failedStage = "configure XNNPACK";
+    const auto cpuOptions = "num_threads = " + std::to_string(kCpuThreads) + "\n";
+    status = AddTextOptions(session->options, "xnnpack", cpuOptions.c_str());
+    if (status != kLiteRtStatusOk) {
+        return status;
+    }
+    if ((accelerators & kLiteRtHwAcceleratorGpu) != 0) {
+        *failedStage = "configure GPU precision";
+        status = AddTextOptions(session->options, "gpu_options", "precision = 2\n");
+        if (status != kLiteRtStatusOk) {
+            return status;
+        }
+    }
     *failedStage = "LiteRtCreateCompiledModel";
     status = LiteRtCreateCompiledModel(session->environment,
                                        session->compiledModelSource,
@@ -763,7 +778,7 @@ bool InitializeCpuInterpreter(Session* session, const char* modelPath,
         *error = "Không tạo được LiteRT CPU options.";
         return false;
     }
-    TfLiteInterpreterOptionsSetNumThreads(options, 1);
+    TfLiteInterpreterOptionsSetNumThreads(options, kCpuThreads);
     TfLiteInterpreterOptionsSetErrorReporter(options, LogRuntimeError,
                                               nullptr);
     if (!RegisterDftOperators(options)) {
@@ -882,7 +897,27 @@ void ReadGpuDelegation(Session* session) {
 bool InitializeRuntime(Session* session, const char* modelPath, bool requestGpu,
                        std::string* error) {
     if (!requestGpu) {
-        return InitializeCpuInterpreter(session, modelPath, error);
+        const LiteRtHwAcceleratorSet cpu = kLiteRtHwAcceleratorCpu;
+        std::string failedStage = "LiteRtCreateEnvironment";
+        auto status = CreateRuntimeEnvironment(session, cpu);
+        if (status == kLiteRtStatusOk) {
+            failedStage = "LiteRtCreateModelFromFile";
+            status = LiteRtCreateModelFromFile(session->environment, modelPath,
+                                              &session->compiledModelSource);
+        }
+        if (status == kLiteRtStatusOk) {
+            status = CreateCompiledModelForAccelerators(session, cpu, &failedStage);
+        }
+        if (status == kLiteRtStatusOk) {
+            status = CreateTensorBuffers(session, &failedStage);
+        }
+        if (status != kLiteRtStatusOk) {
+            *error = "LiteRT CPU CompiledModel: " + failedStage + " " +
+                     LiteRtStatusMessage(status);
+            return false;
+        }
+        session->backend = "LiteRT CPU CompiledModel";
+        return true;
     }
 
     session->gpuPlugin =

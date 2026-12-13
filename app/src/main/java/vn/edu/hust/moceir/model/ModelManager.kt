@@ -37,7 +37,7 @@ class ModelManager(context: Context) : AutoCloseable {
     private val mutableStatus = MutableStateFlow(RuntimeStatus())
     val status = mutableStatus.asStateFlow()
     private var session: LiteRtNative? = null
-    private var copiedModel: File? = null
+    private val copiedModels = mutableMapOf<String, File>()
     private var executionTarget = ExecutionTarget.CPU
     private var generation = 0
 
@@ -142,18 +142,18 @@ class ModelManager(context: Context) : AutoCloseable {
             warning = null,
         )
         try {
-            if (copiedModel == null) {
-                val start = now()
+            val assetName = if (executionTarget == ExecutionTarget.GPU) GPU_MODEL_NAME else MODEL_NAME
+            val model = copiedModels.getOrPut(assetName) {
+                val copyStart = now()
                 try {
-                    copiedModel = copyModelAsset()
+                    copyModelAsset(assetName)
                 } finally {
-                    counters.copyNs += now() - start
+                    counters.copyNs += now() - copyStart
                 }
             }
             val start = now()
             try {
-                val created =
-                    LiteRtNative(checkNotNull(copiedModel).absolutePath, executionTarget)
+                val created = LiteRtNative(model.absolutePath, executionTarget)
                 session = created
                 generation++
                 val initializationMs = (now() - start).ms()
@@ -195,19 +195,19 @@ class ModelManager(context: Context) : AutoCloseable {
     }
 
     /** Stream the model to app storage; never hold the full file in a ByteArray. */
-    private fun copyModelAsset(): File {
+    private fun copyModelAsset(assetName: String): File {
         val directory = File(appContext.filesDir, "models")
         check(directory.isDirectory || directory.mkdirs()) { "Không tạo được ${directory.absolutePath}" }
-        val destination = File(directory, MODEL_NAME)
-        val temporary = File(directory, "$MODEL_NAME.tmp")
+        val destination = File(directory, assetName)
+        val temporary = File(directory, "$assetName.tmp")
         try {
-            appContext.assets.open("models/$MODEL_NAME").use { input ->
+            appContext.assets.open("models/$assetName").use { input ->
                 temporary.outputStream().use { output ->
-                    check(input.copyTo(output, 64 * 1024) > 0) { "File model rỗng: $MODEL_NAME" }
+                    check(input.copyTo(output, 64 * 1024) > 0) { "File model rỗng: $assetName" }
                     output.fd.sync()
                 }
             }
-            check(temporary.renameTo(destination)) { "Không thể ghi file model: $MODEL_NAME" }
+            check(temporary.renameTo(destination)) { "Không thể ghi file model: $assetName" }
         } catch (error: Throwable) {
             temporary.delete()
             throw error
@@ -236,6 +236,7 @@ class ModelManager(context: Context) : AutoCloseable {
 
     companion object {
         private const val TAG = "MoceIR"
+        private const val GPU_MODEL_NAME = "moce_ir_s_aio5_opencl.tflite"
         private const val MODEL_NAME = "moce_ir_s_aio5_litert_float32.tflite"
     }
 }

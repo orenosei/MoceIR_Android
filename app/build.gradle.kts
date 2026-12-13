@@ -43,11 +43,11 @@ android {
     ndkVersion = "30.0.16248370"
 
     defaultConfig {
-        applicationId = "vn.edu.hust.moceir"
+        applicationId = providers.gradleProperty("moceirApplicationId").orElse("vn.edu.hust.moceir").get()
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 6
+        versionName = "1.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Galaxy S24+ uses arm64. x86_64 allows testing on an Android emulator.
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
