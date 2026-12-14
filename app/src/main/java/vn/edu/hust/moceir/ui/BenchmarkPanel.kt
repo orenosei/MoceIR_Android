@@ -28,8 +28,8 @@ fun BenchmarkPanel(benchmark: InferenceBenchmark, uiTotalMs: Double?) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Benchmark · CPU", style = MaterialTheme.typography.titleMedium)
-            Text("Provider cấu hình khi xong: ${benchmark.runtime.configuredProviders}")
+            Text("Benchmark · LiteRT", style = MaterialTheme.typography.titleMedium)
+            Text("Backend: ${benchmark.runtime.backend}")
             Text("${benchmark.patches.size} patch · Trung bình inference: ${ms(benchmark.averageInferenceMs)}/patch")
             Text("Copy model: ${ms(benchmark.assetCopyMs)}")
             Text("Load model trong lượt này: ${ms(benchmark.modelLoadMs)}" +

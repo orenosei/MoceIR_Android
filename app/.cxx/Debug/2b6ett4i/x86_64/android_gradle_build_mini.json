@@ -1,0 +1,29 @@
+{
+  "buildFiles": [
+    "D:\\slide\\MoceIR\\MoceIR_ONNX\\app\\src\\main\\cpp\\CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\cmake\\4.1.2\\bin\\ninja.exe",
+      "-C",
+      "D:\\slide\\MoceIR\\MoceIR_ONNX\\app\\.cxx\\Debug\\2b6ett4i\\x86_64",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "C:\\Users\\ADMIN\\AppData\\Local\\Android\\Sdk\\cmake\\4.1.2\\bin\\ninja.exe",
+    "-C",
+    "D:\\slide\\MoceIR\\MoceIR_ONNX\\app\\.cxx\\Debug\\2b6ett4i\\x86_64",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "moceir_litert::@6890427a1f51a3e7e1df": {
+      "artifactName": "moceir_litert",
+      "abi": "x86_64",
+      "output": "D:\\slide\\MoceIR\\MoceIR_ONNX\\app\\build\\intermediates\\cxx\\Debug\\2b6ett4i\\obj\\x86_64\\libmoceir_litert.so",
+      "runtimeFiles": [
+        "D:\\slide\\MoceIR\\MoceIR_ONNX\\app\\build\\generated\\litertNative\\jni\\x86_64\\libLiteRt.so"
+      ]
+    }
+  }
+}

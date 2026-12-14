@@ -1,0 +1,7 @@
+# ninja log v6
+6	1695	8186278690219591	CMakeFiles/moceir_litert.dir/moceir_litert.cpp.o	df2b4c601f9c9a63
+1702	1845	8186278707174292	D:/slide/MoceIR/MoceIR_ONNX/app/build/intermediates/cxx/RelWithDebInfo/346e4c25/obj/x86_64/libmoceir_litert.so	a2d42d1f553f5059
+15	1582	8186305867861356	CMakeFiles/moceir_litert.dir/moceir_litert.cpp.o	69842d6e4ac75cbb
+1583	1756	8186305883543028	D:/slide/MoceIR/MoceIR_ONNX/app/build/intermediates/cxx/RelWithDebInfo/346e4c25/obj/x86_64/libmoceir_litert.so	8b866173317a4e13
+17	1579	8186321970863974	CMakeFiles/moceir_litert.dir/moceir_litert.cpp.o	69842d6e4ac75cbb
+1579	1870	8186321986486255	D:/slide/MoceIR/MoceIR_ONNX/app/build/intermediates/cxx/RelWithDebInfo/346e4c25/obj/x86_64/libmoceir_litert.so	8b866173317a4e13

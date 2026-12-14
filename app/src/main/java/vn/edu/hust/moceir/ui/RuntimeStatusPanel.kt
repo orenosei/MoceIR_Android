@@ -20,8 +20,9 @@ private fun ms(value: Double) = String.format(Locale.US, "%.1f ms", value)
 fun RuntimeStatusPanel(runtime: RuntimeStatus) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("ONNX Runtime · CPU", style = MaterialTheme.typography.titleMedium)
-            Text("Provider: ${runtime.configuredProviders}", style = MaterialTheme.typography.bodyMedium)
+            Text("LiteRT", style = MaterialTheme.typography.titleMedium)
+            Text("Đã chọn: ${runtime.requestedTarget.label}", style = MaterialTheme.typography.bodySmall)
+            Text("Đang chạy: ${runtime.backend}", style = MaterialTheme.typography.bodyMedium)
             val phase = when (runtime.phase) {
                 SessionPhase.NOT_LOADED -> "Chưa khởi tạo"
                 SessionPhase.INITIALIZING -> "Đang khởi tạo"
@@ -33,7 +34,9 @@ fun RuntimeStatusPanel(runtime: RuntimeStatus) {
             runtime.warning?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
-            if (runtime.version.isNotBlank()) Text("ORT ${runtime.version}", style = MaterialTheme.typography.bodySmall)
+            if (runtime.version.isNotBlank()) {
+                Text("LiteRT ${runtime.version}", style = MaterialTheme.typography.bodySmall)
+            }
             if (runtime.sessionId > 0) Text(
                 "Session #${runtime.sessionId} · Khởi tạo: ${ms(runtime.initializationMs)}",
                 style = MaterialTheme.typography.bodySmall,

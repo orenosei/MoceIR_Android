@@ -19,6 +19,7 @@ import vn.edu.hust.moceir.image.ImageProcessor
 import vn.edu.hust.moceir.image.ImageExporter
 import vn.edu.hust.moceir.model.ModelManager
 import vn.edu.hust.moceir.model.InferenceBenchmark
+import vn.edu.hust.moceir.model.ExecutionTarget
 
 data class RestoreUiState(
     val original: Bitmap? = null,
@@ -28,6 +29,7 @@ data class RestoreUiState(
     val totalMs: Double? = null,
     val benchmark: InferenceBenchmark? = null,
     val overlapEnabled: Boolean = false,
+    val executionTarget: ExecutionTarget = ExecutionTarget.CPU,
     val completedPatches: Int = 0,
     val totalPatches: Int = 0,
     val elapsedMs: Double = 0.0,
@@ -50,10 +52,34 @@ class RestoreViewModel(application: Application) : AndroidViewModel(application)
         if (!mutableState.value.isBusy) mutableState.update { it.copy(overlapEnabled = enabled) }
     }
 
+    fun setExecutionTarget(target: ExecutionTarget) {
+        val current = mutableState.value
+        if (current.isBusy || current.executionTarget == target) return
+        mutableState.value = current.copy(
+            executionTarget = target,
+            isBusy = true,
+            progress = "Đang đổi chế độ thực thi…",
+            error = null,
+            message = null,
+        )
+        viewModelScope.launch {
+            try {
+                modelManager.setExecutionTarget(target)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                reportError("Không đổi được chế độ thực thi LiteRT.", error)
+            } finally {
+                mutableState.update { it.copy(isBusy = false, progress = null) }
+            }
+        }
+    }
+
     fun selectImage(uri: Uri) {
         if (mutableState.value.isBusy) return
         mutableState.value = RestoreUiState(
             overlapEnabled = mutableState.value.overlapEnabled,
+            executionTarget = mutableState.value.executionTarget,
             isBusy = true, progress = "Đang đọc ảnh ở độ phân giải gốc…",
         )
         viewModelScope.launch {
@@ -81,7 +107,7 @@ class RestoreViewModel(application: Application) : AndroidViewModel(application)
         if (current.isBusy) return
         mutableState.value = current.copy(
             isBusy = true,
-            progress = "Đang phục hồi · CPU… Lần đầu cần nạp model.",
+            progress = "Đang phục hồi… Lần đầu cần nạp model.",
             restored = null,
             restoredPreview = null,
             totalMs = null,
@@ -116,11 +142,11 @@ class RestoreViewModel(application: Application) : AndroidViewModel(application)
                 throw cancelled
             } catch (error: Exception) {
                 reportError(
-                    "Phục hồi thất bại. Chi tiết ONNX Runtime:",
+                    "Phục hồi thất bại. Chi tiết LiteRT:",
                     error,
                 )
             } catch (error: UnsatisfiedLinkError) {
-                reportError("Không nạp được ONNX Runtime native. Cần thiết bị arm64-v8a hoặc x86_64.", error)
+                reportError("Không nạp được LiteRT native. Cần thiết bị arm64-v8a hoặc x86_64.", error)
             } catch (error: OutOfMemoryError) {
                 reportError("Không đủ RAM để chạy model. Đóng bớt ứng dụng rồi thử lại.", error)
             } finally {

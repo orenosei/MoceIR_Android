@@ -18,7 +18,7 @@ import vn.edu.hust.moceir.image.ImageProcessor
 import vn.edu.hust.moceir.image.PatchComposer
 import vn.edu.hust.moceir.image.PatchGrid
 
-/** Pixel fixtures verify geometry/blending only, independently of the actual ONNX tests. */
+/** Pixel fixtures verify geometry/blending independently of model-runtime tests. */
 @RunWith(AndroidJUnit4::class)
 class PatchPipelineTest {
     @Test
@@ -34,7 +34,7 @@ class PatchPipelineTest {
 
     @Test
     fun nativeScalePixelsRoundTripForBothRequestedSizesAndModes() {
-        for ((width, height) in listOf(403 to 317, 1920 to 1080, 1 to 1, 255 to 257, 256 to 256)) {
+        for ((width, height) in listOf(481 to 321, 403 to 317, 1920 to 1080, 1 to 1, 255 to 257, 256 to 256)) {
             for (overlap in listOf(0, 64)) verifyGeometry(width, height, overlap)
         }
     }
