@@ -69,13 +69,6 @@ Các bước xuất lại model CPU, tạo model GPU và đối chiếu với Py
 
 Thông tin đo hiệu năng gồm backend LiteRT thực tế, thời gian sao chép/nạp mô hình, tiền xử lý, suy luận, hậu xử lý/ghép ảnh, tổng thời gian, số ô và thời gian suy luận trung bình mỗi ô. Khi chọn GPU, trạng thái báo số toán tử GPU trên tổng số toán tử; không xem việc chọn GPU là bằng chứng mọi toán tử đã được delegate. Tổng thời gian hiển thị trên giao diện có cộng thêm thời gian tạo ảnh xem trước, nhưng không gồm chọn/đọc ảnh hoặc lưu PNG. Khi tái sử dụng phiên, thời gian sao chép và nạp mô hình bằng 0. Chế độ phân tích hiệu năng không bật trong lượt chạy thông thường.
 
-## Mã nguồn và công cụ
-
-- `image/`: `ImageProcessor`, `PatchGrid`, `PatchComposer`, `ImageExporter`.
-- `model/`: `ModelManager` quản lý phiên và quy trình suy luận; `RuntimeStatus` và `InferenceBenchmark` lưu trạng thái cùng số liệu.
-- `ui/`: `RestoreScreen`, `RestoreViewModel`, `RuntimeStatusPanel`, `BenchmarkPanel`, `Theme`.
-- Runtime native LiteRT nằm trong `app/src/main/cpp/`; model TFLite được đóng gói trong `app/src/main/assets/models/`.
-
 ## Kiểm thử
 
 Các kiểm thử thiết bị hồi quy:

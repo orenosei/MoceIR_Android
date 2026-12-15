@@ -1,3 +1,0 @@
-D:/slide/MoceIR/MoceIR_ONNX/app/.cxx/Debug/2b6ett4i/x86_64/CMakeFiles/moceir_litert.dir
-D:/slide/MoceIR/MoceIR_ONNX/app/.cxx/Debug/2b6ett4i/x86_64/CMakeFiles/edit_cache.dir
-D:/slide/MoceIR/MoceIR_ONNX/app/.cxx/Debug/2b6ett4i/x86_64/CMakeFiles/rebuild_cache.dir

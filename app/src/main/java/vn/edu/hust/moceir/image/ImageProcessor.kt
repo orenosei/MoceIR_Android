@@ -17,8 +17,6 @@ object ImageProcessor {
     const val PIXEL_COUNT = WIDTH * HEIGHT
     const val ELEMENT_COUNT = 3 * PIXEL_COUNT
 
-    fun tensorShape(): LongArray = longArrayOf(1, 3, HEIGHT.toLong(), WIDTH.toLong())
-
     /** Full resolution, software sRGB; EXIF orientation is applied without downsampling. */
     fun decodeOriginal(resolver: ContentResolver, uri: Uri): Bitmap {
         val source = ImageDecoder.createSource(resolver, uri)

@@ -10,11 +10,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import java.util.Locale
 import vn.edu.hust.moceir.model.RuntimeStatus
 import vn.edu.hust.moceir.model.SessionPhase
-
-private fun ms(value: Double) = String.format(Locale.US, "%.1f ms", value)
 
 @Composable
 fun RuntimeStatusPanel(runtime: RuntimeStatus) {
@@ -38,7 +35,7 @@ fun RuntimeStatusPanel(runtime: RuntimeStatus) {
                 Text("LiteRT ${runtime.version}", style = MaterialTheme.typography.bodySmall)
             }
             if (runtime.sessionId > 0) Text(
-                "Session #${runtime.sessionId} · Khởi tạo: ${ms(runtime.initializationMs)}",
+                "Session #${runtime.sessionId} · Khởi tạo: ${formatMs(runtime.initializationMs)}",
                 style = MaterialTheme.typography.bodySmall,
             )
         }

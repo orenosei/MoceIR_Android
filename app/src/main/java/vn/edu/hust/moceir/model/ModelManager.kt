@@ -20,10 +20,9 @@ import vn.edu.hust.moceir.image.PatchGrid
 data class PatchProgress(val completed: Int, val total: Int, val elapsedMs: Double)
 data class RestorationResult(
     val bitmap: Bitmap,
-    val patchCount: Int,
-    val overlap: Int,
     val benchmark: InferenceBenchmark,
 ) {
+    val patchCount: Int get() = benchmark.patches.size
     val inferenceMs: Double get() = benchmark.inferenceMs
     val totalMs: Double get() = benchmark.totalMs
 }
@@ -74,7 +73,7 @@ class ModelManager(context: Context) : AutoCloseable {
         val sessionReused = session != null
         val grid = PatchGrid(bitmap.width, bitmap.height, overlap)
         onProgress(PatchProgress(0, grid.total, 0.0))
-        getOrCreateSession(counters)
+        val activeSession = getOrCreateSession(counters)
         ensureActive()
         var preprocessingNs = 0L
         var inferenceNs = 0L
@@ -99,7 +98,7 @@ class ModelManager(context: Context) : AutoCloseable {
 
                 outputBuffer.clear()
                 val runStart = now()
-                checkNotNull(session).run(inputBuffer, outputBuffer)
+                activeSession.run(inputBuffer, outputBuffer)
                 val runNs = now() - runStart
                 inferenceNs += runNs
 
@@ -129,7 +128,7 @@ class ModelManager(context: Context) : AutoCloseable {
                 "pre_ms=${fmt(benchmark.preprocessingMs)} inference_ms=${fmt(benchmark.inferenceMs)} " +
                 "post_ms=${fmt(benchmark.postprocessingMs)} " +
                 "total_ms=${fmt(benchmark.totalMs)} avg_patch_ms=${fmt(benchmark.averageInferenceMs)}")
-            RestorationResult(image, grid.total, overlap, benchmark)
+            RestorationResult(image, benchmark)
         }
     }
 

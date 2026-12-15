@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 import java.util.Locale
 import vn.edu.hust.moceir.model.InferenceBenchmark
 
-private fun ms(value: Double) = String.format(Locale.US, "%.1f ms", value)
+internal fun formatMs(value: Double) = String.format(Locale.US, "%.1f ms", value)
 
 @Composable
 fun BenchmarkPanel(benchmark: InferenceBenchmark, uiTotalMs: Double?) {
@@ -30,15 +30,15 @@ fun BenchmarkPanel(benchmark: InferenceBenchmark, uiTotalMs: Double?) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Benchmark · LiteRT", style = MaterialTheme.typography.titleMedium)
             Text("Backend: ${benchmark.runtime.backend}")
-            Text("${benchmark.patches.size} patch · Trung bình inference: ${ms(benchmark.averageInferenceMs)}/patch")
-            Text("Copy model: ${ms(benchmark.assetCopyMs)}")
-            Text("Load model trong lượt này: ${ms(benchmark.modelLoadMs)}" +
+            Text("${benchmark.patches.size} patch · Trung bình inference: ${formatMs(benchmark.averageInferenceMs)}/patch")
+            Text("Copy model: ${formatMs(benchmark.assetCopyMs)}")
+            Text("Load model trong lượt này: ${formatMs(benchmark.modelLoadMs)}" +
                 if (benchmark.sessionReused) " · tái sử dụng session" else "")
-            Text("Preprocessing: ${ms(benchmark.preprocessingMs)}")
-            Text("Inference (tổng session.run): ${ms(benchmark.inferenceMs)}")
-            Text("Postprocessing/ghép: ${ms(benchmark.postprocessingMs)}")
-            Text("Tổng pipeline: ${ms(benchmark.totalMs)}")
-            uiTotalMs?.let { Text("Tổng đến khi có preview: ${ms(it)}", color = MaterialTheme.colorScheme.primary) }
+            Text("Preprocessing: ${formatMs(benchmark.preprocessingMs)}")
+            Text("Inference (tổng session.run): ${formatMs(benchmark.inferenceMs)}")
+            Text("Postprocessing/ghép: ${formatMs(benchmark.postprocessingMs)}")
+            Text("Tổng pipeline: ${formatMs(benchmark.totalMs)}")
+            uiTotalMs?.let { Text("Tổng đến khi có preview: ${formatMs(it)}", color = MaterialTheme.colorScheme.primary) }
             Text("Không gồm chọn/đọc ảnh hoặc lưu PNG.", style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { expanded = !expanded }) {
                 Text(if (expanded) "Ẩn chi tiết patch" else "Chi tiết ${benchmark.patches.size} patch")
@@ -47,8 +47,8 @@ fun BenchmarkPanel(benchmark: InferenceBenchmark, uiTotalMs: Double?) {
                 LazyColumn(Modifier.fillMaxWidth().height(240.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(benchmark.patches, key = { it.index }) { patch ->
                         Column {
-                            Text("#${patch.index} (${patch.x},${patch.y}) · ${ms(patch.inferenceMs)}")
-                            Text("pre=${ms(patch.preprocessingMs)} · post=${ms(patch.postprocessingMs)}",
+                            Text("#${patch.index} (${patch.x},${patch.y}) · ${formatMs(patch.inferenceMs)}")
+                            Text("pre=${formatMs(patch.preprocessingMs)} · post=${formatMs(patch.postprocessingMs)}",
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     }

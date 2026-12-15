@@ -3,7 +3,6 @@
 #include <android/log.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdlib>
@@ -12,7 +11,6 @@
 #include <memory>
 #include <new>
 #include <string>
-#include <vector>
 
 #include "litert/c/litert_compiled_model.h"
 #include "litert/c/litert_environment.h"
@@ -23,7 +21,7 @@
 #include "litert/c/litert_tensor_buffer.h"
 #include "litert/c/litert_tensor_buffer_requirements.h"
 #include "tensorflow/lite/core/c/c_api.h"
-#include "tensorflow/lite/core/c/c_api_opaque.h"
+#include "tensorflow/lite/core/c/common.h"
 
 namespace {
 
@@ -34,26 +32,6 @@ constexpr int kChannels = 3;
 constexpr int kCpuThreads = 6;
 constexpr size_t kImageElementCount =
     static_cast<size_t>(kImageWidth) * kImageHeight * kChannels;
-constexpr double kTwoPi = 6.283185307179586476925286766559;
-
-struct DftConfig {
-    int axis;
-    bool inverse;
-    bool onesided;
-};
-
-struct DftState {
-    DftConfig config;
-    int dftLength = 0;
-    int inputAxisLength = 0;
-    int outputAxisLength = 0;
-    int inputComponents = 0;
-    int outputComponents = 0;
-    size_t outerSize = 0;
-    size_t innerSize = 0;
-    std::vector<double> cosines;
-    std::vector<double> sines;
-};
 
 struct Session {
     TfLiteModel* model = nullptr;
@@ -68,19 +46,27 @@ struct Session {
     std::string backend;
     std::string warning;
 
-    ~Session() {
+    void DestroyCompiledResources() {
         if (outputBuffer != nullptr) {
             LiteRtDestroyTensorBuffer(outputBuffer);
+            outputBuffer = nullptr;
         }
         if (inputBuffer != nullptr) {
             LiteRtDestroyTensorBuffer(inputBuffer);
+            inputBuffer = nullptr;
         }
         if (compiledModel != nullptr) {
             LiteRtDestroyCompiledModel(compiledModel);
+            compiledModel = nullptr;
         }
         if (options != nullptr) {
             LiteRtDestroyOptions(options);
+            options = nullptr;
         }
+    }
+
+    ~Session() {
+        DestroyCompiledResources();
         if (compiledModelSource != nullptr) {
             LiteRtDestroyModel(compiledModelSource);
         }
@@ -97,10 +83,6 @@ struct Session {
 
 void LogRuntimeError(void*, const char* format, va_list args) {
     __android_log_vprint(ANDROID_LOG_ERROR, kLogTag, format, args);
-}
-
-void Report(TfLiteOpaqueContext* context, const char* message) {
-    TfLiteOpaqueContextReportError(context, "%s", message);
 }
 
 LiteRtStatus AddTextOptions(LiteRtOptions options, const char* identifier,
@@ -127,404 +109,6 @@ LiteRtStatus AddBufferedRuntimeErrorReporter(LiteRtOptions options) {
     return AddTextOptions(options, "runtime_options_string", "error_reporter_mode = 2\n");
 }
 
-bool IsSupportedFloatType(TfLiteType type) {
-    return type == kTfLiteFloat32 || type == kTfLiteFloat16;
-}
-
-bool ReadDftLength(const TfLiteOpaqueTensor* tensor, int* length) {
-    if (tensor == nullptr || length == nullptr ||
-        TfLiteOpaqueTensorByteSize(tensor) < sizeof(int32_t)) {
-        return false;
-    }
-
-    const void* data = TfLiteOpaqueTensorData(tensor);
-    if (data == nullptr) {
-        return false;
-    }
-
-    if (TfLiteOpaqueTensorType(tensor) == kTfLiteInt32) {
-        const int32_t value = *static_cast<const int32_t*>(data);
-        if (value > 0 && value <= 1024) {
-            *length = static_cast<int>(value);
-            return true;
-        }
-        return false;
-    }
-    if (TfLiteOpaqueTensorType(tensor) == kTfLiteInt64 &&
-        TfLiteOpaqueTensorByteSize(tensor) >= sizeof(int64_t)) {
-        const int64_t value = *static_cast<const int64_t*>(data);
-        if (value > 0 && value <= 1024) {
-            *length = static_cast<int>(value);
-            return true;
-        }
-    }
-    return false;
-}
-
-void* InitDft(TfLiteOpaqueContext*, const char*, size_t, DftConfig config) {
-    auto* state = new (std::nothrow) DftState{};
-    if (state != nullptr) {
-        state->config = config;
-    }
-    return state;
-}
-
-void* InitAxis4Forward(TfLiteOpaqueContext* context, const char* buffer,
-                       size_t length) {
-    return InitDft(context, buffer, length, {4, false, false});
-}
-
-void* InitAxis4Inverse(TfLiteOpaqueContext* context, const char* buffer,
-                       size_t length) {
-    return InitDft(context, buffer, length, {4, true, false});
-}
-
-void* InitAxis5ForwardOnesided(TfLiteOpaqueContext* context,
-                               const char* buffer, size_t length) {
-    return InitDft(context, buffer, length, {5, false, true});
-}
-
-void* InitAxis5InverseOnesided(TfLiteOpaqueContext* context,
-                               const char* buffer, size_t length) {
-    return InitDft(context, buffer, length, {5, true, true});
-}
-
-void FreeDft(TfLiteOpaqueContext*, void* data) {
-    delete static_cast<DftState*>(data);
-}
-
-TfLiteStatus PrepareDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
-    auto* state = static_cast<DftState*>(TfLiteOpaqueNodeGetUserData(node));
-    const TfLiteOpaqueTensor* input = TfLiteOpaqueNodeGetInput(context, node, 0);
-    TfLiteOpaqueTensor* output = TfLiteOpaqueNodeGetOutput(context, node, 0);
-    if (state == nullptr || input == nullptr || output == nullptr ||
-        TfLiteOpaqueNodeNumberOfInputs(node) < 1 ||
-        TfLiteOpaqueNodeNumberOfOutputs(node) != 1) {
-        Report(context, "Custom DFT requires one input and one output tensor.");
-        return kTfLiteError;
-    }
-
-    const int rank = TfLiteOpaqueTensorNumDims(input);
-    if (rank < 2 || !IsSupportedFloatType(TfLiteOpaqueTensorType(input))) {
-        Report(context, "Custom DFT expects a float tensor with a complex-value dimension.");
-        return kTfLiteError;
-    }
-
-    int axis = state->config.axis;
-    if (axis < 0) {
-        axis += rank - 1;
-    }
-    if (axis < 0 || axis >= rank - 1) {
-        Report(context, "Custom DFT axis is outside the signal dimensions.");
-        return kTfLiteError;
-    }
-
-    state->inputComponents = TfLiteOpaqueTensorDim(input, rank - 1);
-    if ((state->inputComponents != 1 && state->inputComponents != 2) ||
-        (state->config.inverse && state->config.onesided &&
-         state->inputComponents != 2) ||
-        (!state->config.inverse && state->config.onesided &&
-         state->inputComponents != 1)) {
-        Report(context, "Custom DFT received an invalid real/complex component dimension.");
-        return kTfLiteError;
-    }
-
-    state->inputAxisLength = TfLiteOpaqueTensorDim(input, axis);
-    state->dftLength = 0;
-    if (TfLiteOpaqueNodeNumberOfInputs(node) > 1) {
-        if (!ReadDftLength(TfLiteOpaqueNodeGetInput(context, node, 1),
-                           &state->dftLength)) {
-            Report(context, "Custom DFT received an invalid dft_length tensor.");
-            return kTfLiteError;
-        }
-    } else if (state->config.inverse && state->config.onesided) {
-        state->dftLength = 2 * (state->inputAxisLength - 1);
-    } else {
-        state->dftLength = state->inputAxisLength;
-    }
-    if (state->dftLength <= 0 || state->dftLength > 1024) {
-        Report(context, "Custom DFT dft_length must be in the range [1, 1024].");
-        return kTfLiteError;
-    }
-
-    state->outputAxisLength =
-        state->config.inverse && state->config.onesided
-            ? state->dftLength
-            : (!state->config.inverse && state->config.onesided
-                   ? state->dftLength / 2 + 1
-                   : state->dftLength);
-    state->outputComponents =
-        state->config.inverse && state->config.onesided ? 1 : 2;
-    state->outerSize = 1;
-    state->innerSize = 1;
-    for (int i = 0; i < axis; ++i) {
-        state->outerSize *=
-            static_cast<size_t>(TfLiteOpaqueTensorDim(input, i));
-    }
-    for (int i = axis + 1; i < rank - 1; ++i) {
-        state->innerSize *=
-            static_cast<size_t>(TfLiteOpaqueTensorDim(input, i));
-    }
-
-    const size_t terms = static_cast<size_t>(
-        state->config.inverse && state->config.onesided
-            ? std::min(state->inputAxisLength, state->dftLength / 2 + 1)
-            : std::min(state->inputAxisLength, state->dftLength));
-    const size_t tableSize =
-        static_cast<size_t>(state->outputAxisLength) * terms;
-    try {
-        state->cosines.resize(tableSize);
-        state->sines.resize(tableSize);
-    } catch (const std::bad_alloc&) {
-        Report(context, "Custom DFT could not allocate its transform tables.");
-        return kTfLiteError;
-    }
-    const double sign = state->config.inverse ? 1.0 : -1.0;
-    for (int out = 0; out < state->outputAxisLength; ++out) {
-        for (size_t in = 0; in < terms; ++in) {
-            const size_t index =
-                static_cast<size_t>(out) * terms + in;
-            const double angle = sign * kTwoPi * out * in / state->dftLength;
-            state->cosines[index] = std::cos(angle);
-            state->sines[index] = std::sin(angle);
-        }
-    }
-
-    TfLiteIntArray* outputShape = TfLiteIntArrayCreate(rank);
-    if (outputShape == nullptr) {
-        Report(context, "Custom DFT could not allocate its output shape.");
-        return kTfLiteError;
-    }
-    for (int i = 0; i < rank; ++i) {
-        outputShape->data[i] = TfLiteOpaqueTensorDim(input, i);
-    }
-    outputShape->data[axis] = state->outputAxisLength;
-    outputShape->data[rank - 1] = state->outputComponents;
-    return TfLiteOpaqueContextResizeTensor(context, output, outputShape);
-}
-
-float ReadFloatValue(const void* data, TfLiteType type, size_t index);
-void WriteFloatValue(void* data, TfLiteType type, size_t index, float value);
-
-float HalfToFloat(uint16_t value) {
-    const uint32_t sign = static_cast<uint32_t>(value & 0x8000) << 16;
-    uint32_t exponent = (value >> 10) & 0x1f;
-    uint32_t mantissa = value & 0x03ff;
-    uint32_t bits = 0;
-    if (exponent == 0) {
-        if (mantissa == 0) {
-            bits = sign;
-        } else {
-            int shift = 0;
-            while ((mantissa & 0x0400) == 0) {
-                mantissa <<= 1;
-                ++shift;
-            }
-            mantissa &= 0x03ff;
-            const uint32_t adjustedExponent =
-                static_cast<uint32_t>(127 - 15 - shift);
-            bits = sign | (adjustedExponent << 23) | (mantissa << 13);
-        }
-    } else if (exponent == 0x1f) {
-        bits = sign | 0x7f800000 | (mantissa << 13);
-    } else {
-        exponent = exponent + (127 - 15);
-        bits = sign | (exponent << 23) | (mantissa << 13);
-    }
-    float result = 0.0f;
-    std::memcpy(&result, &bits, sizeof(result));
-    return result;
-}
-
-uint16_t FloatToHalf(float value) {
-    uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    const uint32_t sign = (bits >> 16) & 0x8000;
-    const uint32_t exponent = (bits >> 23) & 0xff;
-    uint32_t mantissa = bits & 0x7fffff;
-    if (exponent == 0xff) {
-        return static_cast<uint16_t>(
-            sign | 0x7c00 | (mantissa == 0 ? 0 : 0x0200));
-    }
-
-    int adjustedExponent = static_cast<int>(exponent) - 127 + 15;
-    if (adjustedExponent >= 31) {
-        return static_cast<uint16_t>(sign | 0x7c00);
-    }
-    if (adjustedExponent <= 0) {
-        if (adjustedExponent < -10) {
-            return static_cast<uint16_t>(sign);
-        }
-        mantissa |= 0x800000;
-        const int shift = 14 - adjustedExponent;
-        const uint32_t halfway = 1u << (shift - 1);
-        const uint32_t roundBit = (mantissa >> shift) & 1u;
-        mantissa += halfway - 1 + roundBit;
-        return static_cast<uint16_t>(sign | (mantissa >> shift));
-    }
-
-    mantissa += 0x0fff + ((mantissa >> 13) & 1u);
-    if ((mantissa & 0x800000) != 0) {
-        mantissa = 0;
-        ++adjustedExponent;
-        if (adjustedExponent >= 31) {
-            return static_cast<uint16_t>(sign | 0x7c00);
-        }
-    }
-    return static_cast<uint16_t>(
-        sign | (static_cast<uint32_t>(adjustedExponent) << 10) |
-        (mantissa >> 13));
-}
-
-float ReadFloatValue(const void* data, TfLiteType type, size_t index) {
-    if (type == kTfLiteFloat32) {
-        return static_cast<const float*>(data)[index];
-    }
-    return HalfToFloat(static_cast<const uint16_t*>(data)[index]);
-}
-
-void WriteFloatValue(void* data, TfLiteType type, size_t index, float value) {
-    if (type == kTfLiteFloat32) {
-        static_cast<float*>(data)[index] = value;
-    } else {
-        static_cast<uint16_t*>(data)[index] = FloatToHalf(value);
-    }
-}
-
-TfLiteStatus InvokeDft(TfLiteOpaqueContext* context, TfLiteOpaqueNode* node) {
-    auto* state = static_cast<DftState*>(TfLiteOpaqueNodeGetUserData(node));
-    const TfLiteOpaqueTensor* input = TfLiteOpaqueNodeGetInput(context, node, 0);
-    TfLiteOpaqueTensor* output = TfLiteOpaqueNodeGetOutput(context, node, 0);
-    if (state == nullptr || input == nullptr || output == nullptr) {
-        Report(context, "Custom DFT has no input, output, or prepared state.");
-        return kTfLiteError;
-    }
-
-    const TfLiteType inputType = TfLiteOpaqueTensorType(input);
-    const TfLiteType outputType = TfLiteOpaqueTensorType(output);
-    const void* inputData = TfLiteOpaqueTensorData(input);
-    void* outputData = TfLiteOpaqueTensorData(output);
-    if (!IsSupportedFloatType(inputType) || inputType != outputType ||
-        inputData == nullptr || outputData == nullptr) {
-        Report(context, "Custom DFT input/output buffers have unsupported types.");
-        return kTfLiteError;
-    }
-
-    const size_t terms = static_cast<size_t>(
-        state->config.inverse && state->config.onesided
-            ? std::min(state->inputAxisLength, state->dftLength / 2 + 1)
-            : std::min(state->inputAxisLength, state->dftLength));
-    const size_t inputElements =
-        state->outerSize * state->inputAxisLength * state->innerSize *
-        state->inputComponents;
-    const size_t outputElements =
-        state->outerSize * state->outputAxisLength * state->innerSize *
-        state->outputComponents;
-    if (TfLiteOpaqueTensorByteSize(input) !=
-            inputElements * (inputType == kTfLiteFloat32 ? sizeof(float)
-                                                         : sizeof(uint16_t)) ||
-        TfLiteOpaqueTensorByteSize(output) !=
-            outputElements * (outputType == kTfLiteFloat32 ? sizeof(float)
-                                                            : sizeof(uint16_t))) {
-        Report(context, "Custom DFT tensor byte sizes do not match their dimensions.");
-        return kTfLiteError;
-    }
-
-    for (size_t outer = 0; outer < state->outerSize; ++outer) {
-        for (size_t inner = 0; inner < state->innerSize; ++inner) {
-            for (int out = 0; out < state->outputAxisLength; ++out) {
-                double sumReal = 0.0;
-                double sumImaginary = 0.0;
-                for (size_t in = 0; in < terms; ++in) {
-                    const size_t inputIndex =
-                        ((outer * state->inputAxisLength + in) *
-                             state->innerSize +
-                         inner) *
-                        state->inputComponents;
-                    const size_t twiddleIndex =
-                        static_cast<size_t>(out) * terms + in;
-                    const double cosine = state->cosines[twiddleIndex];
-                    const double sine = state->sines[twiddleIndex];
-                    const double real = ReadFloatValue(inputData, inputType,
-                                                       inputIndex);
-                    const double imaginary =
-                        state->inputComponents == 2
-                            ? ReadFloatValue(inputData, inputType, inputIndex + 1)
-                            : 0.0;
-                    if (state->config.inverse && state->config.onesided) {
-                        const bool selfConjugate =
-                            in == 0 ||
-                            ((state->dftLength % 2) == 0 &&
-                             in == static_cast<size_t>(state->dftLength / 2));
-                        const double multiplicity = selfConjugate ? 1.0 : 2.0;
-                        sumReal += multiplicity *
-                                   (real * cosine - imaginary * sine);
-                    } else {
-                        sumReal += real * cosine - imaginary * sine;
-                        sumImaginary += real * sine + imaginary * cosine;
-                    }
-                }
-
-                if (state->config.inverse) {
-                    sumReal /= state->dftLength;
-                    sumImaginary /= state->dftLength;
-                }
-                const size_t outputIndex =
-                    ((outer * state->outputAxisLength +
-                      static_cast<size_t>(out)) *
-                         state->innerSize +
-                     inner) *
-                    state->outputComponents;
-                WriteFloatValue(outputData, outputType, outputIndex,
-                                static_cast<float>(sumReal));
-                if (state->outputComponents == 2) {
-                    WriteFloatValue(outputData, outputType, outputIndex + 1,
-                                    static_cast<float>(sumImaginary));
-                }
-            }
-        }
-    }
-    return kTfLiteOk;
-}
-
-TfLiteOperator* CreateDftOperator(const char* name,
-                                  void* (*init)(TfLiteOpaqueContext*,
-                                                const char*, size_t)) {
-    TfLiteOperator* registration =
-        TfLiteOperatorCreate(kTfLiteBuiltinCustom, name, 1, nullptr);
-    if (registration == nullptr) {
-        return nullptr;
-    }
-    TfLiteOperatorSetInit(registration, init);
-    TfLiteOperatorSetFree(registration, FreeDft);
-    TfLiteOperatorSetPrepare(registration, PrepareDft);
-    TfLiteOperatorSetInvoke(registration, InvokeDft);
-    return registration;
-}
-
-TfLiteOperator* DftOperator(size_t index) {
-    static TfLiteOperator* operators[] = {
-        CreateDftOperator("ONNX_MOCEIR_DFT_A4_I0_O0", InitAxis4Forward),
-        CreateDftOperator("ONNX_MOCEIR_DFT_A4_I1_O0", InitAxis4Inverse),
-        CreateDftOperator("ONNX_MOCEIR_DFT_A5_I0_O1", InitAxis5ForwardOnesided),
-        CreateDftOperator("ONNX_MOCEIR_DFT_A5_I1_O1", InitAxis5InverseOnesided),
-    };
-    return index < sizeof(operators) / sizeof(operators[0])
-               ? operators[index]
-               : nullptr;
-}
-
-bool RegisterDftOperators(TfLiteInterpreterOptions* options) {
-    for (size_t index = 0; index < 4; ++index) {
-        TfLiteOperator* registration = DftOperator(index);
-        if (registration == nullptr) {
-            return false;
-        }
-        TfLiteInterpreterOptionsAddOperator(options, registration);
-    }
-    return true;
-}
-
 void ThrowJavaException(JNIEnv* env, const std::string& message) {
     jclass exceptionClass = env->FindClass("java/lang/IllegalStateException");
     if (exceptionClass != nullptr) {
@@ -549,25 +133,6 @@ void AppendWarning(std::string* warning, const std::string& message) {
         warning->append(" ");
     }
     warning->append(message);
-}
-
-void DestroyCompiledResources(Session* session) {
-    if (session->outputBuffer != nullptr) {
-        LiteRtDestroyTensorBuffer(session->outputBuffer);
-        session->outputBuffer = nullptr;
-    }
-    if (session->inputBuffer != nullptr) {
-        LiteRtDestroyTensorBuffer(session->inputBuffer);
-        session->inputBuffer = nullptr;
-    }
-    if (session->compiledModel != nullptr) {
-        LiteRtDestroyCompiledModel(session->compiledModel);
-        session->compiledModel = nullptr;
-    }
-    if (session->options != nullptr) {
-        LiteRtDestroyOptions(session->options);
-        session->options = nullptr;
-    }
 }
 
 LiteRtStatus CreateRuntimeEnvironment(Session* session,
@@ -781,11 +346,6 @@ bool InitializeCpuInterpreter(Session* session, const char* modelPath,
     TfLiteInterpreterOptionsSetNumThreads(options, kCpuThreads);
     TfLiteInterpreterOptionsSetErrorReporter(options, LogRuntimeError,
                                               nullptr);
-    if (!RegisterDftOperators(options)) {
-        TfLiteInterpreterOptionsDelete(options);
-        *error = "Không đăng ký được custom DFT cho LiteRT CPU.";
-        return false;
-    }
     session->interpreter = TfLiteInterpreterCreate(session->model, options);
     TfLiteInterpreterOptionsDelete(options);
     if (session->interpreter == nullptr ||
@@ -965,7 +525,7 @@ bool InitializeRuntime(Session* session, const char* modelPath, bool requestGpu,
         }
     }
 
-    DestroyCompiledResources(session);
+    session->DestroyCompiledResources();
     if (session->compiledModelSource != nullptr) {
         LiteRtDestroyModel(session->compiledModelSource);
         session->compiledModelSource = nullptr;
